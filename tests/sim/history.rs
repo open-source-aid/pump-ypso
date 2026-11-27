@@ -1,3 +1,7 @@
+//! The simulated logs: counts, index selection, the 19-byte entries read back
+//! newest first, and an index it accepts because the count reports a capacity
+//! it cannot fill.
+
 use pump_shared::BleResult;
 use pump_ypso::protocol::Characteristic;
 use pump_ypso::sim::{crc16, Entry, Log, YpsoSim};

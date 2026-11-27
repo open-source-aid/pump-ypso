@@ -1,3 +1,7 @@
+//! Delivery on the simulated pump: boluses of each kind, temporary basal
+//! rates and the alarms that end them, all advanced by the timestamps a test
+//! supplies rather than by a clock.
+
 use pump_shared::BleResult;
 use pump_ypso::protocol::{setting, uuids, Characteristic};
 use pump_ypso::sim::{crc16, Alarm};

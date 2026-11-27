@@ -1,3 +1,12 @@
+//! The engine driven directly, completion by completion: every branch of
+//! every command, and the answers a pump can give that an ordinary session
+//! never produces.
+//!
+//! Here the device is a script, so a malformed frame, a log that keeps
+//! growing under the read, a clock crossing midnight or a counter another app
+//! has already moved can be delivered at the exact step that makes it
+//! interesting.
+
 #![cfg(feature = "sim")]
 #![cfg_attr(
     not(all(feature = "delivery", feature = "opn")),

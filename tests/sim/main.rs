@@ -1,3 +1,11 @@
+//! The simulator's own tests: an end-to-end test against a simulated pump is
+//! worth only as much as the simulator's fidelity.
+//!
+//! Everything here drives it through `SimDevice`, the interface the engine
+//! sees, so what these tests pin down is what the driver is allowed to rely
+//! on. Behaviour still unconfirmed against hardware is tracked in
+//! `.docs/to-confirm.md`, not asserted here as fact.
+
 #![cfg(feature = "sim")]
 
 mod auth;

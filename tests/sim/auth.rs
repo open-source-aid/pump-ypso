@@ -1,3 +1,7 @@
+//! What the simulated pump answers before it will talk: an unencrypted or
+//! unbonded link, a missing authorisation password, and the window after a
+//! reboot when it is not ready.
+
 use pump_shared::BleResult;
 use pump_ypso::protocol::{uuids, Characteristic};
 use pump_ypso::sim::{YpsoSim, PASSWORD_LEN};

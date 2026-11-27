@@ -1,3 +1,7 @@
+//! The framing and the sealed envelope from the pump's side: continuation
+//! reads, reassembly of a written message, and the status codes a stale
+//! counter, a wrong epoch or a wrong key come back as.
+
 use pump_shared::BleResult;
 use pump_ypso::protocol::{uuids, Characteristic, KEY_LEN};
 use pump_ypso::{Frames, ProtoError};

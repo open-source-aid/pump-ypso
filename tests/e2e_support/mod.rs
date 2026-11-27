@@ -1,3 +1,7 @@
+//! Fixtures the engine and end-to-end suites share: the simulated pump's key,
+//! password, serial, MAC and clock, and the helpers that bring a paired
+//! session up to the point a test starts caring.
+
 use std::time::Duration;
 
 use pump_shared::{

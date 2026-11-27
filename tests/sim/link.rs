@@ -1,3 +1,7 @@
+//! The link itself: which characteristics the pump serves, what it does with
+//! one it does not, and what a disconnect costs — the authorisation and any
+//! half-received write.
+
 use pump_shared::{BleOp, BleResult, KeyRef, NotifyKind, Timestamp};
 use pump_ypso::protocol::{uuids, Characteristic};
 use pump_ypso::sim::{Versions, YpsoSim};

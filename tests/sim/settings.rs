@@ -1,3 +1,7 @@
+//! The settings table and the pump clock: selecting and reading a setting,
+//! writing one, the values it refuses, and the history entries a change
+//! leaves behind.
+
 use pump_shared::BleResult;
 use pump_ypso::protocol::{assemble_serial, setting, Characteristic};
 

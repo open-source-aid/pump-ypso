@@ -1,3 +1,10 @@
+//! Known-answer vectors for the sealed envelope: a fixed key, nonce, counter
+//! and payload against the exact bytes they must produce.
+//!
+//! The bytes are the fixture, not the expectation. A vector edited to match a
+//! changed implementation proves nothing, which is the one thing this layer
+//! exists to prevent.
+
 use pump_ypso::protocol::{KEY_LEN, NONCE_LEN};
 use pump_ypso::{Crypto, Opened, ProtoError};
 

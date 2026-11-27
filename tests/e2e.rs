@@ -1,3 +1,11 @@
+//! Engine and simulator together through `tester-harness` in virtual time:
+//! whole sessions, then each session run again with a fault at every step.
+//!
+//! The sweeps are the point. One pass through a session says little next to
+//! the same session repeated once per step with a timeout, a disconnect, a
+//! host failure or a counter error injected there, and the harness's
+//! invariants checked on every run.
+
 #![cfg(feature = "sim")]
 #![cfg_attr(
     not(all(feature = "delivery", feature = "opn")),

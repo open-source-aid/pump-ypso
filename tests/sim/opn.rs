@@ -1,3 +1,6 @@
+//! The OPN pump: no crypto service, so every read, write and status is in
+//! clear and shorter, and there is no pairing to wait for.
+
 use pump_shared::{BleResult, KeyRef};
 use pump_ypso::protocol::{setting, uuids, Characteristic};
 use pump_ypso::sim::YpsoSim;
