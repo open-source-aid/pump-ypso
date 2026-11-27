@@ -1,3 +1,11 @@
+//! The simulated pump's gates: bonding and link encryption, the authorisation
+//! password, and the windows after a reboot or a refused pairing when it
+//! answers nothing useful.
+//!
+//! These are the codes a real pump returns before it is ready to talk, and
+//! they exist here so the driver's waiting and credential-ladder paths are
+//! exercised rather than assumed.
+
 use pump_shared::{BleResult, Timestamp};
 
 use super::YpsoSim;

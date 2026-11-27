@@ -1,3 +1,12 @@
+//! Sealing and opening one message: XChaCha20-Poly1305 over the payload, with
+//! the reboot epoch and the counter appended inside the ciphertext.
+//!
+//! Those two are sealed rather than carried as a header, so [`Crypto::open`]
+//! hands them back only once the tag has verified — a pump's reported counter
+//! is therefore never attacker-chosen. The nonce travels in clear after the
+//! tag and is the caller's to choose: this type never invents one, so it
+//! cannot repeat one.
+
 use alloc::vec::Vec;
 use core::fmt;
 

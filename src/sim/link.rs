@@ -1,3 +1,11 @@
+//! The simulated pump's GATT table: which characteristics it serves and the
+//! read or write behind each.
+//!
+//! A characteristic it does not serve fails the operation outright, so a
+//! driver that addresses something this pump does not have fails in a test
+//! rather than on hardware. Every served read goes out through the same
+//! sealing path as the real pump's.
+
 use alloc::vec::Vec;
 
 use pump_shared::{BleOp, BleResult, KeyRef, SimDevice, Timestamp, Uuid};

@@ -1,3 +1,12 @@
+//! An in-process YpsoPump: the device side of every characteristic, so the
+//! driver can be driven end to end without hardware.
+//!
+//! It is stepped only by the timestamps a test supplies — no clock, no
+//! thread, no ordering of its own — so a half-hour bolus runs as fast as the
+//! test steps it and an interruption lands exactly where the test puts it.
+//! It stands in for the device alone: it shares this crate's wire format and
+//! nothing of its engine. Behind the `sim` feature.
+
 mod auth;
 mod codec;
 mod history;

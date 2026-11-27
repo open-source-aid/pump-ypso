@@ -1,3 +1,11 @@
+//! What a failed operation means: the ATT codes the stack returns and the
+//! pump's own status bytes, which arrive through the same one-byte channel.
+//!
+//! [`PUMP_ERROR_BASE`] is what tells them apart — a code at or above 0x80 is
+//! the pump's. Of those, only [`PumpError::CounterError`] is worth another
+//! attempt; the rest mean the key is wrong and the pump has to be paired
+//! again.
+
 use core::fmt;
 
 pub const PUMP_ERROR_BASE: u8 = 0x80;

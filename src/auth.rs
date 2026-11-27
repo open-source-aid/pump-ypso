@@ -5,8 +5,8 @@
 //! function, so it lives in the driver and the app supplies only the serial — it never sees the salt
 //! or the digest.
 //!
-//! [`AUTH_SECRET_L2`] is a placeholder here and is set to the real 10-byte value locally. While it
-//! stays all-zero [`supplied`] is false, [`derive_l2`] yields nothing, and the driver falls back to
+//! `AUTH_SECRET_L2` is a placeholder here and is set to the real 10-byte value locally. While it
+//! stays all-zero `supplied` is false, [`derive_l2`] yields nothing, and the driver falls back to
 //! whatever credentials the session was provisioned with, so the build and tests are unchanged until
 //! the value is filled in.
 

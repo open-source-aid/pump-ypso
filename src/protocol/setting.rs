@@ -1,3 +1,10 @@
+//! The pump's numbered settings, by name.
+//!
+//! A basal profile is 24 consecutive settings, one per hour, which [`basal_a`]
+//! and [`basal_b`] index. They panic on an hour past midnight rather than
+//! return the next setting along — immediately after profile B's last hour
+//! comes the serial number.
+
 pub const BASAL_PROFILE_SELECTION: u16 = 1;
 pub const PUMP_MODE_SELECTION: u16 = 2;
 pub const BOLUS_STEP_SELECTION: u16 = 3;

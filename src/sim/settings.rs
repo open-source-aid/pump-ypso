@@ -1,3 +1,10 @@
+//! The simulated pump's settings table and its clock: reading and writing
+//! numbered settings, SystemDate and SystemTime.
+//!
+//! A setting change writes the history entry the pump would write, so a
+//! driver that changes a profile or a limit later reads back the same record
+//! it would from hardware.
+
 use alloc::vec;
 use alloc::vec::Vec;
 

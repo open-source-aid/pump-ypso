@@ -1,3 +1,10 @@
+//! The pump's half of the key exchange: the challenge and public key it
+//! offers, and the sealed blob it accepts in return.
+//!
+//! It derives the shared key by the same X25519 and HChaCha20 arithmetic as
+//! the firmware, so a pairing that agrees here agrees for the same reasons —
+//! and a blob it rejects starts the same five-minute cooldown.
+
 use chacha20::cipher::consts::U10;
 use chacha20poly1305::aead::{AeadInPlace, KeyInit};
 use chacha20poly1305::{Tag, XChaCha20Poly1305, XNonce};

@@ -1,3 +1,11 @@
+//! The one place a command task touches the host: it issues an [`Action`] and
+//! suspends until the matching completion arrives.
+//!
+//! One action is outstanding at a time, and a completion is accepted only for
+//! the pending id and only in the shape that action asked for. A host that
+//! answers a `Load` with a `Stored` is told so, instead of a task reading
+//! something that was never loaded.
+
 use alloc::collections::VecDeque;
 use alloc::vec::Vec;
 use core::cell::RefCell;

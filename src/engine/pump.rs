@@ -1,3 +1,12 @@
+//! Reading a pump out: system and bolus status, the clock, and the settings
+//! that say what this particular pump accepts.
+//!
+//! The [`Limits`] built here are the device's own and are what a dose is
+//! checked against, as opposed to the family figures the driver declares.
+//! Decoding is deliberately grudging — a CRC is checked where the pump
+//! appends one, a battery or reservoir reading outside its valid range stays
+//! absent — so an unknown reading never arrives as a confident zero.
+
 use alloc::vec;
 use core::time::Duration;
 

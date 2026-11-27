@@ -1,3 +1,11 @@
+//! Every UUID this driver addresses, and which of them the pump reads or
+//! writes in clear.
+//!
+//! The two cleartext lists are the boundary of the sealed envelope: once a
+//! session key exists, anything outside them is sealed. Adding a UUID to
+//! either list therefore takes that characteristic out of the encryption,
+//! quietly.
+
 use pump_shared::Uuid;
 
 const fn uuid(value: u128) -> Uuid {

@@ -1,3 +1,10 @@
+//! Between the pump's units and the driver's: hundredths of a unit, and the
+//! two halves of a serial number.
+//!
+//! Both halves are `u16` read out of settings that are typed signed, so
+//! assembling them signed turns a real serial into a small negative number —
+//! the worked example in the tests is there to keep that from coming back.
+
 const HUNDREDTHS_PER_UNIT: f64 = 100.0;
 
 pub fn hundredths_to_units(hundredths: i64) -> f64 {

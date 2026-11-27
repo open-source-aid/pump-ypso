@@ -1,3 +1,11 @@
+//! The envelope of the simulated pump: sealing a reply, splitting it into
+//! frames handed out one continuation read at a time, and reassembling a
+//! written message.
+//!
+//! Without the crypto service the same path passes plaintext straight
+//! through, which is what lets the OPN variant run against identical
+//! handlers.
+
 use alloc::vec::Vec;
 
 use pump_shared::{BleResult, Uuid};

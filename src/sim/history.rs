@@ -1,3 +1,9 @@
+//! The simulated pump's logs: append-only entries with their own sequence
+//! numbering, read back through a count, an index and a value characteristic.
+//!
+//! A log can report a count larger than the entries it holds, which is how an
+//! index the pump accepts and then cannot answer gets tested.
+
 use alloc::vec::Vec;
 
 use pump_shared::BleResult;

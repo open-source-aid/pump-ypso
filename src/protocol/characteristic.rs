@@ -1,3 +1,10 @@
+//! The numbered characteristics of the pump's GATT services, in the pump's own
+//! indexing.
+//!
+//! The index is not ours to choose: it is what selects the service
+//! ([`Characteristic::service`]), and the three entries without a UUID exist
+//! in the device's table but are never addressed by this driver.
+
 use pump_shared::Uuid;
 
 use super::uuids::{self, Service};

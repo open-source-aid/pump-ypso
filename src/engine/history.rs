@@ -1,3 +1,12 @@
+//! Reading the pump's logs — alarms, events and complaints — and normalising
+//! each 19-byte record into a [`HistoryEntry`].
+//!
+//! The pump numbers each log separately, so the log is packed into the top
+//! bits of the shared [`Sequence`] and the host gets one cursor across all
+//! three. Records are read newest first, and the cursor never advances onto a
+//! delivery that is still running, so the final amount is read on a later
+//! pass instead of being frozen half-delivered.
+
 use alloc::vec::Vec;
 use core::time::Duration;
 

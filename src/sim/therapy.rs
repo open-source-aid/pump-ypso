@@ -1,3 +1,10 @@
+//! Delivery on the simulated pump: immediate, extended and combined boluses,
+//! temporary basal rates, and the alarms that cut them short.
+//!
+//! Everything advances from the timestamps a test supplies, so what has been
+//! delivered follows from elapsed time alone and an interrupted bolus or TBR
+//! stops at a reproducible amount.
+
 use alloc::vec;
 use alloc::vec::Vec;
 

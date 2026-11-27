@@ -1,3 +1,12 @@
+//! Splitting a message into the pump's 20-byte GATT frames and reassembling
+//! the answer.
+//!
+//! The header byte is the frame number in the high nibble and the total in
+//! the low one, which caps a message at 15 frames of 19 bytes. A reassembler
+//! refuses a frame out of order, a restart mid-message or a changed total
+//! rather than patching over it: inside a sealed message a gap would come
+//! back as a failed tag, indistinguishable from a wrong key.
+
 use alloc::vec;
 use alloc::vec::Vec;
 

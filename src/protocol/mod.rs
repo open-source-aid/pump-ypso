@@ -1,3 +1,12 @@
+//! The YpsoPump wire format: 20-byte frames, the sealed envelope inside them,
+//! the status codes that come back, and the UUIDs and setting ids they are
+//! addressed to.
+//!
+//! Nothing here performs I/O or holds session state beyond reassembling one
+//! message, so the whole format can be exercised against captured bytes with
+//! no engine, session or connection. Counters, keys and retry policy live
+//! outside it.
+
 mod characteristic;
 mod crypto;
 mod error;

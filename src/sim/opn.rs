@@ -1,3 +1,6 @@
+//! The OPN variant of the simulated pump: the same device without the crypto
+//! service, so every characteristic is read and written in clear.
+
 use super::{Versions, YpsoSim, PASSWORD_LEN};
 use crate::protocol::KEY_LEN;
 

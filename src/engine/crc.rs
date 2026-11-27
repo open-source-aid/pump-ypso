@@ -1,3 +1,11 @@
+//! The two checksums the pump uses: the zlib CRC-32 that covers a stored
+//! session, and the CRC-16 the pump appends to its own frames.
+//!
+//! [`crc16`] is not a catalogued CRC-16. It is the CRC-32 taken over the
+//! value zero-padded to a multiple of four, with every 4-byte block reversed
+//! byte-wise and bit-wise, then bit-reversed and truncated to 16 bits. It
+//! matches the pump, which is the only property it has to have.
+
 const POLY: u32 = 0xEDB8_8320;
 
 pub(crate) fn crc32_update(mut crc: u32, bytes: &[u8]) -> u32 {

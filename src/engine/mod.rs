@@ -1,3 +1,12 @@
+//! The per-device engine: a short queue of commands, one running at a time,
+//! driven entirely by the host's completions.
+//!
+//! Commands are written as `async fn` and polled by hand with a no-op waker.
+//! The futures are a way to write a long sequence of reads and writes as
+//! straight-line code and nothing more — there is no executor, no wakeup from
+//! anywhere but a completion, and one action outstanding at a time. A stop
+//! pre-empts whatever is queued.
+
 mod commands;
 pub(crate) mod crc;
 #[cfg(feature = "delivery")]

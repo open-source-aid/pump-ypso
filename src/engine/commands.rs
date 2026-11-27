@@ -1,3 +1,11 @@
+//! Turning one [`Command`] into the sequence of reads and writes this pump
+//! needs, and into the [`Outcome`] that goes back.
+//!
+//! A command is planned before anything leaves: what this pump cannot do is
+//! refused without touching it. Past that point nothing is silently retried —
+//! the result is what the pump reports, or unknown. The first command after a
+//! connect also reads the device out and emits its `DeviceInfo`.
+
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 use core::time::Duration;

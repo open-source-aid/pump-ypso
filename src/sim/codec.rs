@@ -1,3 +1,7 @@
+//! Byte-level encodings the simulated pump shares with the firmware: the
+//! value-and-inverse "safevar" pair, little-endian reads, and the civil-date
+//! arithmetic behind SystemDate, which counts days from 2000.
+
 use pump_shared::BleResult;
 
 pub(super) const SECONDS_PER_DAY: i64 = 86_400;

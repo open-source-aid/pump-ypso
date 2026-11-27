@@ -1,3 +1,12 @@
+//! The session record a host persists and hands back, and the nonce
+//! reservation that has to survive a crash.
+//!
+//! Nonces are handed out from a reserved block, and the reservation is stored
+//! before any nonce in it is used, so a crash can only skip nonces and never
+//! repeat one. [`inspect_session`] is the same parser the engine loads
+//! through, which is what makes a host's pre-flight check meaningful; neither
+//! it nor [`SessionError`] carries a byte of the blob.
+
 use alloc::vec::Vec;
 
 use super::crc::{crc32, crc32_update};
@@ -55,7 +64,7 @@ pub enum SessionError {
 /// secrets.
 ///
 /// The session key and every authorisation password stay inside
-/// [`Session`]. This is the part a user interface may show: which pump the
+/// `Session`. This is the part a user interface may show: which pump the
 /// blob is for, and which probe each credential selects.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionSummary {

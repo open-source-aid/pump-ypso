@@ -1,3 +1,13 @@
+//! The compile-time declaration of the YpsoPump family: how it is recognised
+//! in a scan, every characteristic and storage slot the engine may use, and
+//! what the family is built for before any pump is connected.
+//!
+//! The pump advertises its serial in its name, so [`Ypso::matches`] derives
+//! the BLE MAC from it and hands the host an address to bind on — which is
+//! the only way to reach the pump on a platform that hides device addresses.
+//! The nominal figures below are for a setup screen and are never what a dose
+//! is checked against; each one names the evidence it rests on.
+
 use alloc::boxed::Box;
 
 use core::time::Duration;
