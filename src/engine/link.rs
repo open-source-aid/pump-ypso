@@ -3,11 +3,9 @@
 //! that agrees the key in the first place.
 //!
 //! A write persists the counter it is about to use before sending it, and a
-//! sealed read raises the read counter only from a message whose tag
-//! verified, so a crash can lose a command but cannot replay one.
-//! Authorisation walks a ladder of credentials because which one a given pump
-//! accepts cannot be known in advance, and pairing keeps the server private
-//! key with the host throughout.
+//! sealed read raises the read counter only from a message whose tag verified,
+//! so a crash can lose a command but cannot replay one. Which credential a
+//! pump takes is not knowable in advance, so authorisation walks a ladder.
 
 use alloc::string::String;
 use alloc::vec::Vec;

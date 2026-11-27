@@ -1,12 +1,11 @@
 //! The commands that deliver insulin — bolus, temp basal, extended bolus —
 //! behind the `delivery` feature.
 //!
-//! Delivery is never assumed from an accepted write: a started bolus is
-//! polled to its end and reconciled against history, and a bolus that history
-//! reports as nothing yields `Outcome::Unknown` rather than a zero, because
-//! dropping delivered insulin is the dangerous direction. A rate bolus has no
-//! command on this pump, so it is delivered as a schedule of micro-boluses,
-//! each one a real bolus with a real record.
+//! Delivery is never assumed from an accepted write: a bolus is polled to its
+//! end and reconciled against history, and one history reports as nothing is
+//! `Outcome::Unknown` rather than a zero, since dropping delivered insulin is
+//! the dangerous direction. A rate bolus has no command here, and is delivered
+//! as a schedule of micro-boluses.
 
 use core::time::Duration;
 

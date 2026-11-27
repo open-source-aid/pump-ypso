@@ -1,13 +1,11 @@
 //! The write and read counters every sealed message carries, and what becomes
 //! of them when the pump reboots.
 //!
-//! The pump refuses a write whose counter is not ahead of the last one it
-//! accepted and never says which value it wants, so resynchronising is a
-//! forward jump that doubles each time and then gives up rather than loop.
-//! A reboot shows up only as the epoch inside a sealed reply, and
-//! [`Counters::observe_reboot`] has to decide from it whether the pump
-//! restarted counting or carried on: guessing low stalls every write,
-//! guessing high reuses a counter.
+//! The pump refuses a write whose counter is not ahead of the last it
+//! accepted, and never says which value it wants, so resynchronisation is a
+//! forward jump that doubles and then gives up rather than loop. A reboot
+//! shows up only as the epoch in a sealed reply: reading it as a restart when
+//! counting carried on reuses a counter, and the reverse stalls every write.
 
 use core::fmt;
 
