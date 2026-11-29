@@ -358,11 +358,13 @@ impl Ctx {
     ) -> Step<()> {
         self.wait_window(false, None).await?;
         self.wait_window(true, Some(programmed)).await?;
-        // The pump accepts a new TBR over a running one without a prior clear
-        // (confirmed on hardware; the firmware never refuses a write because a
-        // TBR is already running), so the clear-to-100% is needed only when the
-        // running percent differs from the one being set — it is skipped on the
-        // every-cycle re-issue at the same percent.
+        // The pump accepts a new TBR over a running one without a prior clear:
+        // the firmware's StartTbr (BLL_DoseSvc_StartTbr, 0x8057554) rejects only a
+        // busy link, a bad system state, or a non-delivering pump — none of its
+        // guards looks at whether a TBR is already running. So the clear-to-100%
+        // is needed only when the running percent differs from the one being set,
+        // and is skipped on the every-cycle re-issue at the same percent. (Static
+        // firmware analysis; not yet confirmed against a live pump.)
         let running = self.system().await?.percent;
         let cleared = running != 100 && running != i32::from(percent.get());
         if cleared {
