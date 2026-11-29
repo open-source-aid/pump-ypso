@@ -205,6 +205,26 @@ fn clock_step(raw: &Raw) -> Option<i64> {
     }
 }
 
+/// The clock step to apply to the running UTC offset. A resync of a few seconds
+/// is drift and must not drag the records before it — only a real time change
+/// (a timezone or DST jump, a multiple of 30 minutes) is honoured. Below the
+/// drift threshold the step is dropped; above it it snaps to the nearest half
+/// hour when within ten seconds of one. The pump is resynced hourly, so without
+/// this every small correction would shift all earlier records and accumulate.
+fn aligned_step(step: i64) -> i64 {
+    const DRIFT: i64 = 25 * 60;
+    const HALF: i64 = 30 * 60;
+    if step.abs() <= DRIFT {
+        return 0;
+    }
+    let snapped = (step + step.signum() * (HALF / 2)) / HALF * HALF;
+    if (step - snapped).abs() < 10 {
+        snapped
+    } else {
+        step
+    }
+}
+
 #[cfg(feature = "delivery")]
 fn time_second(raw: &Raw) -> Option<u64> {
     let [hour, minute, second] = raw.values;
@@ -368,13 +388,22 @@ impl Ctx {
 
     fn entries(&self, log: Log, raws: Vec<Raw>) -> Vec<HistoryEntry> {
         let mut offset = i64::from(self.utc_offset);
+        // Belt-and-suspenders: even with the drift threshold, never hand the host
+        // a record dated in the future — it would sit in the dose store unable to
+        // self-correct. A few seconds of slack covers clock granularity.
+        let horizon = self.wall_millis().map(|now| now + 5_000);
         raws.into_iter()
             .filter_map(|raw| {
                 let here = offset;
                 if matches!(log, Log::Event) {
                     if let Some(step) = clock_step(&raw) {
-                        offset -= step;
+                        offset -= aligned_step(step);
                     }
+                }
+                let pump_time = raw.pump_time();
+                let time = pump_time.to_utc(clamp(here));
+                if horizon.is_some_and(|h| time.as_unix_millis() > h) {
+                    return None;
                 }
                 let mut event = log.decode(&raw)?;
                 // The pump's history cannot tell the engine's own temp-basal
@@ -384,10 +413,9 @@ impl Ctx {
                 if let HistoryEvent::Bolus { emulated, .. } = &mut event {
                     *emulated = self.emulation_sequences.borrow().contains(&raw.sequence);
                 }
-                let pump_time = raw.pump_time();
                 Some(HistoryEntry {
                     sequence: log.sequence(&raw),
-                    time: pump_time.to_utc(clamp(here)),
+                    time,
                     pump_time: Some(pump_time),
                     event,
                     raw: raw.bytes,
@@ -509,6 +537,20 @@ mod tests {
         assert_eq!(clock_step(&raw(12, [0, 1, 0], 1)), None);
         assert_eq!(clock_step(&raw(12, [1, 13, 0], 1)), None);
         assert_eq!(clock_step(&raw(16, [0, 0, 0], 1)), None);
+    }
+
+    #[test]
+    fn aligned_step_drops_drift_and_snaps_real_changes() {
+        // A resync of seconds — or anything up to 25 minutes — is drift, dropped.
+        assert_eq!(aligned_step(3), 0);
+        assert_eq!(aligned_step(-200), 0);
+        assert_eq!(aligned_step(25 * 60), 0);
+        // A real change over the threshold: snapped to the half hour when close,
+        // kept raw when not.
+        assert_eq!(aligned_step(3_600), 3_600);
+        assert_eq!(aligned_step(-3_600), -3_600);
+        assert_eq!(aligned_step(1_805), 1_800);
+        assert_eq!(aligned_step(5_000), 5_000);
     }
 
     #[test]

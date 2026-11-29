@@ -260,6 +260,27 @@ fn skips_corrupt_entries_without_failing_the_history() {
 }
 
 #[test]
+fn a_record_dated_after_the_host_clock_is_dropped_but_a_past_one_survives() {
+    // Host wall clock at the epoch: a record stamped year 2000 then reads far in
+    // the future and must not reach the host's dose store, where it could not
+    // self-correct.
+    let mut run = Run::new(log_of(1), &Blob::default());
+    run.status();
+    run.engine
+        .handle_wall_clock(pump_shared::UtcTime::from_unix_millis(0));
+    run.harness.device.answer = Some((uuids::EVENT_ENTRY_VALUE, record(9, 7)));
+    assert!(run.history(0).is_empty());
+
+    // Host wall clock far ahead: the same record is safely in the past, kept.
+    let mut run = Run::new(log_of(1), &Blob::default());
+    run.status();
+    run.engine
+        .handle_wall_clock(pump_shared::UtcTime::from_unix_millis(4_000_000_000_000));
+    run.harness.device.answer = Some((uuids::EVENT_ENTRY_VALUE, record(9, 7)));
+    assert_eq!(run.history(0).len(), 1);
+}
+
+#[test]
 fn restarts_once_when_the_log_grows_then_settles() {
     let mut run = Run::new(log_of(4), &Blob::default());
     run.harness.device.grow = [0, 1].into();

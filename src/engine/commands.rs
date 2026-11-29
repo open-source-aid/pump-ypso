@@ -162,7 +162,7 @@ impl Ctx {
         Ok(done())
     }
 
-    fn wall_millis(&self) -> Option<u64> {
+    pub(crate) fn wall_millis(&self) -> Option<u64> {
         let io = self.io.borrow();
         io.wall.map(|(wall, at)| {
             wall.as_unix_millis() + io.now.as_millis().saturating_sub(at.as_millis())
