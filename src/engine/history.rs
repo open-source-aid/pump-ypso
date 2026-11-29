@@ -36,6 +36,12 @@ impl Raw {
 
 #[derive(Clone, Copy)]
 enum Log {
+    // Tag 0 is free in the two bits `LOG_SHIFT` leaves (Alarm/Complaint/Event
+    // take 1/2/3). It is safe for the System log: `sequence()` gives its entries
+    // high bits distinct from the Event log, and the resume cursor is derived
+    // only for the Event tag (`after >> LOG_SHIFT == Event`), so a System tag of
+    // 0 never collides with the host's `after = 0` "no cursor" sentinel.
+    System = 0,
     Alarm = 1,
     Complaint = 2,
     Event = 3,
@@ -59,6 +65,11 @@ impl Log {
                 Characteristic::EventEntryIndex,
                 Characteristic::EventEntryValue,
             ],
+            Log::System => [
+                Characteristic::SystemEntryCount,
+                Characteristic::SystemEntryIndex,
+                Characteristic::SystemEntryValue,
+            ],
         }
     }
 
@@ -67,6 +78,7 @@ impl Log {
             Log::Alarm => alarm(raw),
             Log::Complaint => complaint(raw),
             Log::Event => event(raw),
+            Log::System => system(raw),
         }
     }
 
@@ -149,6 +161,19 @@ fn event(raw: &Raw) -> Option<HistoryEvent> {
         }),
         _ => return None,
     })
+}
+
+// The System log records delivery-state changes. Type 150 (DELIVERY_STATE_CHANGED)
+// carries whether the pump is now delivering in its first value: 10 means running,
+// anything else means stopped. A stop here need not coincide with a PUMP_MODE_CHANGED
+// (event type 14), so without reading it a silent delivery halt is invisible and the
+// host keeps counting basal it never received.
+fn system(raw: &Raw) -> Option<HistoryEvent> {
+    match raw.kind {
+        150 if raw.values[0] == 10 => Some(HistoryEvent::Resumed),
+        150 => Some(HistoryEvent::Suspended),
+        _ => None,
+    }
 }
 
 fn clamp(offset: i64) -> i32 {
@@ -331,7 +356,7 @@ impl Ctx {
                 Sequence::new(newest.get().min(floor))
             });
         let mut entries = self.entries(Log::Event, raws);
-        for log in [Log::Alarm, Log::Complaint] {
+        for log in [Log::Alarm, Log::Complaint, Log::System] {
             let older = |raw: &Raw| cutoff.is_some_and(|s| raw.seconds < s);
             let (raws, ..) = self.walk(log, older, None).await?;
             entries.extend(self.entries(log, raws));

@@ -24,6 +24,7 @@ use tester_harness::{Fault, SimDevice};
 
 const HALF_HOUR: Duration = Duration::from_secs(1800);
 const HOUR: Duration = Duration::from_secs(3600);
+const SYSTEM: u32 = 0; // 0 << LOG_SHIFT, the free tag
 const ALARM: u32 = 1 << 30;
 const COMPLAINT: u32 = 2 << 30;
 const EVENT: u32 = 3 << 30;
@@ -1099,6 +1100,16 @@ fn decodes_every_entry_of_every_log() {
             (215, [0; 3], None),
         ],
     ));
+    expected.extend(fill(
+        &mut pump.system,
+        SYSTEM,
+        vec![
+            (150, [10, 0, 0], Some(HistoryEvent::Resumed)),
+            (150, [0, 0, 0], Some(HistoryEvent::Suspended)),
+            (150, [3, 0, 0], Some(HistoryEvent::Suspended)),
+            (7, [0; 3], None),
+        ],
+    ));
     let mut run = Run::new(pump, &Blob::default());
     let entries = run.history(0);
     let read: Vec<_> = entries
@@ -1867,6 +1878,7 @@ fn exercise() -> Recorder<YpsoSim> {
     pump.events.push(stamp - 600, 16, [0; 3]);
     pump.alarms.push(stamp - 900, 105, [0; 3]);
     pump.complaints.push(stamp - 900, 206, [3, 1, 0]);
+    pump.system.push(stamp - 900, 150, [10, 0, 0]);
     let mut run = Run::new(Recorder::new(pump), &Blob::default());
     run.status();
     run.run(Command::ReadClock);
@@ -1883,6 +1895,7 @@ fn exercise() -> Recorder<YpsoSim> {
     device.events.push(stamp, 25, [0; 3]);
     device.alarms.push(stamp, 104, [0; 3]);
     device.complaints.push(stamp, 204, [3, 2, 0]);
+    device.system.push(stamp, 150, [0, 0, 0]);
     run.history(newest);
     run.run(Command::CancelTempBasal);
     run.run(Command::CancelExtendedBolus);
