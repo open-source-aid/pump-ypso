@@ -237,9 +237,10 @@ fn the_pump_refuses_a_temp_basal_with_its_own_codes() {
         );
     }
     assert_eq!(temp(&mut app, 150, 30), BleResult::Done);
-    // A new TBR over a running one is accepted without a prior clear-to-100%,
-    // matching the pump (the firmware never refuses a write for a running TBR).
-    assert_eq!(temp(&mut app, 120, 30), BleResult::Done);
+    // A new TBR over a running one is refused until it is cleared to 100%: a
+    // running TBR leaves the pump non-delivering, and the pump will not program a
+    // TBR then.
+    assert_eq!(temp(&mut app, 120, 30), BleResult::Status(0x86));
 }
 
 #[test]

@@ -13,6 +13,7 @@ pub const BOLUS_AMOUNT_CAP: u16 = 112;
 pub(super) const RUNNING: i32 = 10;
 const STOPPED: i32 = 3;
 const ERR_COMMAND_FAILED: u8 = 0x87;
+const ERR_INTERNAL: u8 = 0x86;
 const IMMEDIATE: u8 = 1;
 const SLOW: u8 = 2;
 const MIN_BOLUS: i32 = 10;
@@ -411,6 +412,12 @@ impl YpsoSim {
                 ERR_VALUE_INVALID
             } else if !self.running() {
                 ERR_COMMAND_FAILED
+            } else if self.temp.is_some() {
+                // A running 0% TBR leaves the pump non-delivering, so the firmware
+                // refuses a new TBR over it (state != delivering) until it is
+                // cleared to 100%. The driver clears first; a re-issue without the
+                // clear fails here, as it does on the pump.
+                ERR_INTERNAL
             } else {
                 let stamp = self.stamp(now);
                 let values = [percent as u16, minutes as u16, 0];

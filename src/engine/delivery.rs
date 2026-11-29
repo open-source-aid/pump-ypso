@@ -358,15 +358,14 @@ impl Ctx {
     ) -> Step<()> {
         self.wait_window(false, None).await?;
         self.wait_window(true, Some(programmed)).await?;
-        // The pump accepts a new TBR over a running one without a prior clear:
-        // the firmware's StartTbr (BLL_DoseSvc_StartTbr, 0x8057554) rejects only a
-        // busy link, a bad system state, or a non-delivering pump — none of its
-        // guards looks at whether a TBR is already running. So the clear-to-100%
-        // is needed only when the running percent differs from the one being set,
-        // and is skipped on the every-cycle re-issue at the same percent. (Static
-        // firmware analysis; not yet confirmed against a live pump.)
-        let running = self.system().await?.percent;
-        let cleared = running != 100 && running != i32::from(percent.get());
+        // A TBR cannot be programmed while the pump is not delivering, and a
+        // running 0% TBR is exactly that — non-delivering — so the firmware's
+        // StartTbr rejects a write over it with 0x86 (its state guard requires
+        // "delivering"). The emulation always lays down a 0% TBR, so clearing
+        // back to 100%, which resumes delivery, is a mandatory step before every
+        // re-issue, not an optional one. Confirmed on the pump: a same-percent
+        // re-issue without the clear fails 0x86 and the loop drops the cycle.
+        let cleared = self.system().await?.percent != 100;
         if cleared {
             self.write(
                 Characteristic::StartStopTbr,
