@@ -190,6 +190,10 @@ impl Ctx {
         if self.emulated_temp_basal.get() {
             self.cancel_extended().await?;
         }
+        // The pump rejects a TBR write landing on its ~3-minute housekeeping
+        // boundary; clearing to 100% is not exempt, so wait the window out first.
+        // `true` ignores the firmware-version gate — the clear is always guarded.
+        self.wait_window(true, None).await?;
         self.write(
             Characteristic::StartStopTbr,
             WriteClass::Therapy,

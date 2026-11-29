@@ -289,6 +289,28 @@ fn a_temp_basal_cancel_leaves_a_users_extended_bolus_alone() {
     assert_eq!(run.status().therapy.extended, running_extended(2_000, 60));
 }
 
+#[cfg(feature = "delivery")]
+#[test]
+fn a_zero_rate_temp_basal_stops_a_running_emulated_extended_bolus() {
+    let mut run = Run::new(sim(), &Blob::default());
+    run.status();
+    // A non-zero temp basal runs as a 0% TBR plus an extended bolus.
+    assert_eq!(
+        run.run(absolute(1_200, HALF_HOUR)),
+        Outcome::Completed(Report::Done)
+    );
+    assert_eq!(run.status().therapy.extended, running_extended(600, 30));
+    // A rate-0 suspend must STOP that extended bolus, not leave it delivering
+    // under the 0% TBR it lays down (the over-delivery that cost 18 U on hardware).
+    assert_eq!(
+        run.run(absolute(0, HALF_HOUR)),
+        Outcome::Completed(Report::Done)
+    );
+    let therapy = run.status().therapy;
+    assert_eq!(therapy.extended, Extended::Idle);
+    assert_eq!(therapy.basal, suspended(HALF_HOUR));
+}
+
 fn absolute(milli: u32, duration: Duration) -> Command {
     Command::TempBasal {
         rate: TempBasalRate::Absolute(BasalRate::from_milliunits_per_hour(milli)),

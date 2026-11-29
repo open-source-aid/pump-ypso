@@ -861,6 +861,19 @@ fn a_temp_basal_cancel_reports_a_refused_extended_stop() {
 
 #[cfg(feature = "delivery")]
 #[test]
+fn a_zero_rate_temp_basal_reports_a_refused_extended_stop() {
+    let mut run = Run::new(pump(), &Blob::default());
+    run.status();
+    // An emulated temp basal is running (0% TBR plus an extended bolus). A rate-0
+    // suspend must stop that bolus first; if the stop write is refused, the suspend
+    // fails rather than laying a 0% TBR over a bolus still delivering.
+    assert_eq!(run.run(absolute(1_200)), Outcome::Completed(Report::Done));
+    run.harness.device.refuse = Some((uuids::START_STOP_BOLUS, 0x87));
+    assert_eq!(run.run(absolute(0)), Outcome::Failed(Failure::Status(0x87)));
+}
+
+#[cfg(feature = "delivery")]
+#[test]
 fn a_cleared_temp_basal_whose_replacement_is_unconfirmed_is_unknown() {
     let mut run = Run::new(pump(), &Blob::default());
     run.status();

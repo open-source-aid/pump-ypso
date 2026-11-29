@@ -365,7 +365,12 @@ impl Ctx {
         let fail_safe = self.device.borrow().short_minutes.min(FALLBACK_SUSPEND);
         let minutes = (duration.as_secs() / 60).min(fail_safe);
         if request == 0 {
-            // Suspend: a native 0% TBR, no extended bolus and no firmware gate.
+            // Suspend. First stop any extended bolus still standing in for a
+            // prior temp basal: a native 0% TBR suppresses only scheduled basal,
+            // so a running emulation bolus would keep delivering under the "0 U/h"
+            // the host believes it set. `cancel_extended` clears the emulated
+            // flag. Then lay down the native 0% TBR (no extended bolus, no gate).
+            self.cancel_extended().await?;
             self.set_percent_tbr(Percent::new(0), Duration::from_secs(minutes * 60))
                 .await?;
             return Ok(done());
