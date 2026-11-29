@@ -103,6 +103,13 @@ const EXTENDED_STEP: u32 = 10;
 /// within this window instead of staying suspended for hours. Capped here and
 /// lowered further by the pump's own short-TBR limit (`TBR_SHORT_DURATION_MAX`).
 const FALLBACK_SUSPEND: u64 = 30;
+/// Extra minutes the basal-suppressing 0% TBR runs beyond the extended bolus it
+/// shadows, when the pump does not indicate a temp-basal end (setting 120). It
+/// keeps the suppression alive past the bolus so the pump's own profile cannot
+/// resume under a dose still delivering, and keeps the TBR replaced before its
+/// end so a Dose-pump end-of-TBR alarm never fires. The host is told the bolus
+/// window, never this padded value.
+const ZERO_RATE_EXTENSION: u64 = 15;
 const SLOW_STEP: u64 = 15;
 const STRETCH_LIMIT: u64 = 60;
 const STEP_ITERS: usize = 64;
@@ -327,10 +334,21 @@ impl Ctx {
     /// capped absolute temp basal does not leave the host modelling a longer dose
     /// than the pump will deliver (which, for a rate below the scheduled basal,
     /// would read IOB low and oversize the next dose if the host went silent).
-    async fn set_percent_tbr(&self, percent: Percent, duration: Duration) -> Step<()> {
+    async fn set_percent_tbr(
+        &self,
+        percent: Percent,
+        programmed: Duration,
+        reported: Duration,
+    ) -> Step<()> {
         self.wait_window(false, None).await?;
-        self.wait_window(true, Some(duration)).await?;
-        let cleared = self.system().await?.percent != 100;
+        self.wait_window(true, Some(programmed)).await?;
+        // The pump accepts a new TBR over a running one without a prior clear
+        // (confirmed on hardware; the firmware never refuses a write because a
+        // TBR is already running), so the clear-to-100% is needed only when the
+        // running percent differs from the one being set — it is skipped on the
+        // every-cycle re-issue at the same percent.
+        let running = self.system().await?.percent;
+        let cleared = running != 100 && running != i32::from(percent.get());
         if cleared {
             self.write(
                 Characteristic::StartStopTbr,
@@ -342,13 +360,18 @@ impl Ctx {
         }
         let value = i32::from(percent.get());
         let after = |halt| if cleared { unknown(halt) } else { halt };
-        self.dose(Characteristic::StartStopTbr, &tbr(value, minutes(duration)))
-            .await
-            .map_err(after)?;
+        // The pump runs `programmed` (which may carry the zero-rate extension);
+        // the host is told `reported`, the dose's own window, never the padding.
+        self.dose(
+            Characteristic::StartStopTbr,
+            &tbr(value, minutes(programmed)),
+        )
+        .await
+        .map_err(after)?;
         self.verify_percent(value).await.map_err(after)?;
         self.apply(Transition::TempBasalStarted {
             rate: TempBasalRate::Percent(percent),
-            duration,
+            duration: reported,
         });
         Ok(())
     }
@@ -362,7 +385,11 @@ impl Ctx {
         // Fail-safe: scheduled basal is suppressed for at most this window, so a
         // host that falls silent leaves it off for minutes, not hours. Clamped in
         // the driver and lowered further by the pump's own short-TBR limit.
-        let fail_safe = self.device.borrow().short_minutes.min(FALLBACK_SUSPEND);
+        let (short_minutes, tbr_end) = {
+            let device = self.device.borrow();
+            (device.short_minutes, device.tbr_end_indicated)
+        };
+        let fail_safe = short_minutes.min(FALLBACK_SUSPEND);
         let minutes = (duration.as_secs() / 60).min(fail_safe);
         if request == 0 {
             // Suspend. First stop any extended bolus still standing in for a
@@ -371,8 +398,8 @@ impl Ctx {
             // the host believes it set. `cancel_extended` clears the emulated
             // flag. Then lay down the native 0% TBR (no extended bolus, no gate).
             self.cancel_extended().await?;
-            self.set_percent_tbr(Percent::new(0), Duration::from_secs(minutes * 60))
-                .await?;
+            let span = Duration::from_secs(minutes * 60);
+            self.set_percent_tbr(Percent::new(0), span, span).await?;
             return Ok(done());
         }
         if !self.extended() {
@@ -390,7 +417,14 @@ impl Ctx {
             && within_tolerance(request, achieved)
         {
             let span = Duration::from_secs(window * 60);
-            self.set_percent_tbr(Percent::new(0), span).await?;
+            // Run the 0% TBR past the bolus (setting 120 / tbr_end) so the pump's
+            // own profile cannot resume while the bolus is still delivering; a 0%
+            // TBR is a long-regime rate, so window + 15 min is well within the
+            // pump's limit. The host is told `span`, the bolus window.
+            let pad = if tbr_end { ZERO_RATE_EXTENSION } else { 0 };
+            let suppression = Duration::from_secs((window + pad) * 60);
+            self.set_percent_tbr(Percent::new(0), suppression, span)
+                .await?;
             self.cancel_extended().await?;
             self.extended_bolus(amount, span).await?;
             // This extended bolus stands in for the temp basal: a later

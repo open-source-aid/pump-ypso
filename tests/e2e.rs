@@ -334,6 +334,35 @@ fn suspended(duration: Duration) -> Basal {
 
 #[cfg(feature = "delivery")]
 #[test]
+fn the_zero_rate_tbr_runs_past_the_bolus_when_the_pump_does_not_signal_tbr_end() {
+    let mut run = Run::new(sim(), &Blob::default());
+    // Setting 120 reads 0: the pump does not signal a temp-basal end.
+    run.harness
+        .device
+        .settings
+        .insert(setting::TBR_END_NOT_INDICATED, 0);
+    run.status();
+    assert_eq!(
+        run.run(absolute(820, HALF_HOUR)),
+        Outcome::Completed(Report::Done)
+    );
+    // The host is still told the bolus window (30 min)...
+    assert_eq!(run.status().therapy.basal, suspended(HALF_HOUR));
+    // ...while the pump runs the 0% TBR 15 minutes longer (45 min), so its own
+    // profile cannot resume under a bolus still delivering — seen in history.
+    let started = run.history(0).into_iter().find_map(|e| match e.event {
+        HistoryEvent::TempBasal {
+            phase: TempBasalPhase::Started,
+            duration,
+            ..
+        } => Some(duration),
+        _ => None,
+    });
+    assert_eq!(started, Some(Duration::from_secs(45 * 60)));
+}
+
+#[cfg(feature = "delivery")]
+#[test]
 fn delivers_an_absolute_temp_basal_as_an_extended_bolus() {
     let mut run = Run::new(sim(), &Blob::default());
     run.status();

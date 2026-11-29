@@ -829,17 +829,15 @@ fn clearing_a_temp_basal_before_an_unconfirmed_one_is_unknown() {
 
 #[cfg(feature = "delivery")]
 #[test]
-fn a_temp_basal_whose_clear_is_refused_is_reported() {
+fn a_temp_basal_reissue_the_pump_calls_busy_is_reported() {
     let mut run = Run::new(pump(), &Blob::default());
     run.status();
     assert_eq!(run.run(absolute(1_200)), Outcome::Completed(Report::Done));
-    // Setting another temp basal must first clear the running one; that clear write
-    // now fails outright, and the failure is surfaced rather than dropped.
+    // Re-issuing over a running 0% TBR needs no clear first (same percent), so the
+    // new TBR write goes straight out; when the pump reports it busy, that is
+    // surfaced rather than dropped.
     run.harness.device.refuse = Some((uuids::START_STOP_TBR, 0xB0));
-    assert_eq!(
-        run.run(absolute(820)),
-        Outcome::Failed(Failure::Status(0xB0))
-    );
+    assert_eq!(run.run(absolute(820)), Outcome::Refused(Refusal::Busy));
 }
 
 #[cfg(feature = "delivery")]
@@ -889,6 +887,27 @@ fn a_cleared_temp_basal_whose_replacement_is_unconfirmed_is_unknown() {
     frame.extend(0i32.to_le_bytes()); // remaining
     run.harness.device.answer = Some((uuids::GET_SYSTEM_STATUS, frame));
     assert_eq!(run.run(absolute(1_200)), Outcome::Unknown);
+}
+
+#[cfg(feature = "delivery")]
+#[test]
+fn a_refused_clear_of_a_different_running_tbr_is_reported() {
+    let mut run = Run::new(pump(), &Blob::default());
+    run.status();
+    // The pump reports a running 50% TBR, so a new temp basal must clear it to
+    // 100% first (different percent, no skip) — and that clear write is refused.
+    let mut frame = vec![10u8];
+    frame.extend(1_000i32.to_le_bytes());
+    frame.push(4);
+    frame.extend(800i32.to_le_bytes());
+    frame.extend(50i32.to_le_bytes());
+    frame.extend(0i32.to_le_bytes());
+    run.harness.device.answer = Some((uuids::GET_SYSTEM_STATUS, frame));
+    run.harness.device.refuse = Some((uuids::START_STOP_TBR, 0xB0));
+    assert_eq!(
+        run.run(absolute(1_200)),
+        Outcome::Failed(Failure::Status(0xB0))
+    );
 }
 
 #[cfg(feature = "delivery")]

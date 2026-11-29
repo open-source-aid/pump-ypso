@@ -132,6 +132,10 @@ pub(crate) struct Device {
     /// The pump's short-TBR duration limit, the configurable knob that caps the
     /// basal-suspending 0% TBR (see `delivery::suspend_minutes`).
     pub(crate) short_minutes: u64,
+    /// Setting 120 reads 0: the pump does not signal the end of a temp basal, so
+    /// the basal-suppressing 0% TBR is run past the bolus it shadows (see
+    /// `delivery::ZERO_RATE_EXTENSION`).
+    pub(crate) tbr_end_indicated: bool,
 }
 
 pub(crate) fn capabilities() -> Capabilities {
@@ -156,6 +160,7 @@ impl Device {
         basal: (u32, u32),
         tbr: [u64; 4],
         extended: bool,
+        tbr_end_indicated: bool,
     ) -> Self {
         let amount = InsulinAmount::from_milliunits;
         // The smallest immediate bolus StartStopBolus accepts is 0.10 U
@@ -222,11 +227,12 @@ impl Device {
                     .then(|| Bounds::uniform(QUARTER, MINUTE * 720, MINUTE)),
             },
             short_minutes,
+            tbr_end_indicated,
         }
     }
 
     pub(crate) fn defaults() -> Self {
-        Self::new(50, 30_000, (20, 40_000), [200, 240, 200, 240], false)
+        Self::new(50, 30_000, (20, 40_000), [200, 240, 200, 240], false, false)
     }
 }
 
@@ -342,12 +348,17 @@ impl Ctx {
             .await?
             .map(milli)
             .unwrap_or(30_000);
+        // Setting 120 reads 0 when the pump does not indicate a temp-basal end;
+        // then the basal-suppressing 0% TBR is padded past the bolus it shadows
+        // (`delivery::ZERO_RATE_EXTENSION`).
+        let tbr_end_indicated = self.setting_or(setting::TBR_END_NOT_INDICATED, 0).await? == 0;
         Ok(Device::new(
             milli(step),
             cap,
             (milli(min.unwrap_or(0)), milli(upper)),
             tbr,
             self.extended(),
+            tbr_end_indicated,
         ))
     }
 
