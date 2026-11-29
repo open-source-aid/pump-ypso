@@ -775,7 +775,7 @@ fn reads_history() {
     pump.events.push(stamp, 2, [250, 0, 0]);
     pump.events.push(stamp, 19, [300, 0, 0]);
     pump.events.push(stamp, 14, [3, 0, 0]);
-    pump.events.push(stamp, 20, [1, 2, 3]);
+    pump.events.push(stamp, 99, [1, 2, 3]);
     let mut run = Run::new(pump, &Blob::default());
     let entries = run.history(0);
     let events: Vec<_> = entries.iter().map(|e| e.event).collect();
@@ -940,7 +940,11 @@ fn decodes_every_entry_of_every_log() {
                 [150, 40, 0],
                 Some(bolus(Extended, 1_500, 1_500, 40, false)),
             ),
-            (20, [150, 40, 0], None),
+            (
+                20,
+                [150, 40, 0],
+                Some(bolus(Extended, 1_500, 1_500, 40, false)),
+            ),
             (
                 18,
                 [300, 100, 90],
@@ -956,7 +960,11 @@ fn decodes_every_entry_of_every_log() {
                 [250, 100, 45],
                 Some(bolus(Combined, 2_500, 2_500, 45, false)),
             ),
-            (21, [250, 100, 45], None),
+            (
+                21,
+                [250, 100, 45],
+                Some(bolus(Combined, 2_500, 2_500, 45, false)),
+            ),
             (2, [250, 0, 0], Some(bolus(Normal, 2_500, 2_500, 0, false))),
             (19, [300, 0, 0], Some(bolus(Normal, 3_000, 0, 0, true))),
             (29, [139, 0, 0], Some(bolus(Normal, 1_390, 1_390, 0, false))),
@@ -974,7 +982,7 @@ fn decodes_every_entry_of_every_log() {
                 Some(percent(80, 30, TempBasalPhase::Ended)),
             ),
             (32, [0, 12, 0], Some(percent(0, 12, TempBasalPhase::Ended))),
-            (22, [0, 12, 0], None),
+            (22, [0, 12, 0], Some(percent(0, 12, TempBasalPhase::Ended))),
             (12, [14, 3, 24], Some(changed)),
             (13, [23, 59, 58], Some(changed)),
             (6, [0; 3], Some(HistoryEvent::BasalProfileChanged)),
@@ -992,8 +1000,9 @@ fn decodes_every_entry_of_every_log() {
             (
                 4,
                 [1_500, 7, 0],
-                Some(bolus(BolusKind::Priming, 15_000, 15_000, 0, false)),
+                Some(HistoryEvent::Replaced(Component::Tubing)),
             ),
+            (4, [700, 0, 0], None),
             (5, [10, 0, 0], Some(step(100))),
             (5, [7, 0, 0], None),
             (5, [105, 0, 0], None),
@@ -1084,7 +1093,7 @@ fn pump_side_changes_reach_history() {
     let mut run = Run::new(sim(), &Blob::default());
     let now = run.harness.now;
     let device = &mut run.harness.device;
-    device.prime(150, now);
+    device.prime(800, now);
     device.change_setting(setting::BOLUS_STEP_SELECTION, 20, now);
     device.change_setting(BOLUS_AMOUNT_CAP, 1_000, now);
     device.change_setting(setting::BASAL_RATE_CAP, 300, now);
@@ -1096,7 +1105,7 @@ fn pump_side_changes_reach_history() {
             max_basal(3_000, 40_000),
             max_bolus(10_000, 25_000),
             step(200),
-            bolus(BolusKind::Priming, 1_500, 1_500, 0, false),
+            HistoryEvent::Replaced(Component::Tubing),
         ]
     );
 }
@@ -1231,24 +1240,18 @@ fn a_temp_basal_decodes_started_while_running_then_ended() {
 }
 
 #[test]
-fn a_priming_record_decodes_its_amount_past_the_motion_and_force_fields() {
+fn a_large_prime_is_a_tubing_change_not_a_bolus() {
     let mut run = Run::new(sim(), &Blob::default());
     run.harness
         .device
         .events
         .push(NOON as u32, 4, [1_500, 0x2307, 0x0001]);
     let event = run.history(0).first().map(|entry| entry.event);
-    assert!(
-        matches!(
-            event,
-            Some(HistoryEvent::Bolus {
-                kind: BolusKind::Priming,
-                requested,
-                delivered,
-                in_progress: false,
-                ..
-            }) if requested == units(15_000) && delivered == units(15_000)
-        ),
+    // A tube-fill-sized prime is a tubing change, never a bolus, whatever the
+    // motion and force fields hold; it must not enter IOB.
+    assert_eq!(
+        event,
+        Some(HistoryEvent::Replaced(Component::Tubing)),
         "{event:?}"
     );
 }

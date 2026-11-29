@@ -110,12 +110,12 @@ fn event(raw: &Raw) -> Option<HistoryEvent> {
     Some(match raw.kind {
         2 | 26 | 28 | 29 => bolus(BolusKind::Normal, a, a, Duration::ZERO, false),
         19 | 27 => bolus(BolusKind::Normal, a, 0, Duration::ZERO, true),
-        3 | 30 => bolus(BolusKind::Extended, a, a, minutes(b), false),
+        3 | 30 | 20 => bolus(BolusKind::Extended, a, a, minutes(b), false),
         1 => bolus(BolusKind::Extended, a, 0, minutes(b), true),
-        18 | 31 => bolus(BolusKind::Combined, a, a, minutes(c), false),
+        18 | 31 | 21 => bolus(BolusKind::Combined, a, a, minutes(c), false),
         17 => bolus(BolusKind::Combined, a, 0, minutes(c), true),
         9 => temp_basal(a, minutes(b), TempBasalPhase::Started),
-        10 | 32 => temp_basal(a, minutes(b), TempBasalPhase::Ended),
+        10 | 32 | 22 => temp_basal(a, minutes(b), TempBasalPhase::Ended),
         12 | 13 => HistoryEvent::ClockChanged {
             previous: raw.pump_time(),
         },
@@ -125,7 +125,11 @@ fn event(raw: &Raw) -> Option<HistoryEvent> {
         16 => HistoryEvent::Rewound,
         24 => HistoryEvent::Replaced(Component::Battery),
         25 => HistoryEvent::Replaced(Component::Cannula),
-        4 => bolus(BolusKind::Priming, a, a, Duration::ZERO, false),
+        // Priming is not insulin to the patient, so it never becomes a bolus
+        // (it would otherwise enter IOB). A tube-fill-sized prime is a tubing
+        // change; a smaller one carries nothing the host needs.
+        4 if u32::from(a) * 10 > 7_000 => HistoryEvent::Replaced(Component::Tubing),
+        4 => return None,
         23 => HistoryEvent::DailyTotal {
             day: raw.pump_time(),
             amount: InsulinAmount::from_milliunits(
