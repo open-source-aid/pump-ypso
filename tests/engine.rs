@@ -522,7 +522,7 @@ fn an_unknown_bolus_step_falls_back_to_the_default() {
             _ => None,
         })
         .unwrap();
-    assert_eq!(info.limits.bolus.min, units(50));
+    assert_eq!(info.limits.bolus.min, units(100));
 }
 
 #[test]

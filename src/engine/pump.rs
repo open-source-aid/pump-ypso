@@ -150,8 +150,20 @@ fn rate(milli: u32) -> BasalRate {
 }
 
 impl Device {
-    pub(crate) fn new(step: u32, basal: (u32, u32), tbr: [u64; 4], extended: bool) -> Self {
+    pub(crate) fn new(
+        step: u32,
+        cap: u32,
+        basal: (u32, u32),
+        tbr: [u64; 4],
+        extended: bool,
+    ) -> Self {
         let amount = InsulinAmount::from_milliunits;
+        // The smallest immediate bolus StartStopBolus accepts is 0.10 U
+        // regardless of the dial step, so the floor is the greater of the two,
+        // which also keeps it on the step grid. This matches the nominal
+        // declaration; before, `min` was the step alone (e.g. 0.05 U), which a
+        // host would read as its bolus increment.
+        let floor = amount(step.max(100));
         let [_, long_minutes, _, short_minutes] = tbr;
         let tiers = vec![
             Tier {
@@ -173,7 +185,14 @@ impl Device {
         ];
         Self {
             limits: Limits {
-                bolus: Bounds::uniform(amount(step), amount(25_000), amount(step)),
+                bolus: Bounds {
+                    min: floor,
+                    max: amount(cap),
+                    tiers: vec![Tier {
+                        from: floor,
+                        step: amount(step),
+                    }],
+                },
                 basal: Bounds {
                     min: rate(basal.0),
                     max: rate(basal.1),
@@ -207,7 +226,7 @@ impl Device {
     }
 
     pub(crate) fn defaults() -> Self {
-        Self::new(50, (20, 40_000), [200, 240, 200, 240], false)
+        Self::new(50, 30_000, (20, 40_000), [200, 240, 200, 240], false)
     }
 }
 
@@ -315,8 +334,17 @@ impl Ctx {
                 tbr[3]
             ),
         });
+        // The pump's configured maximum bolus (setting 112, hundredths of a
+        // unit). Unset or negative falls back to 30 U, matching the reference
+        // driver; the emulated temp-basal plan is sized against this too.
+        let cap = self
+            .basal_limit(setting::BOLUS_AMOUNT_CAP)
+            .await?
+            .map(milli)
+            .unwrap_or(30_000);
         Ok(Device::new(
             milli(step),
+            cap,
             (milli(min.unwrap_or(0)), milli(upper)),
             tbr,
             self.extended(),

@@ -90,8 +90,9 @@ static NOMINAL: Nominal = Nominal {
         // given pump's step is 0.05..1.00 U and the family grid is the 0.05 U
         // one. The floor is the smallest total the pump will take, 0.10 U
         // (`sim::therapy::MIN_BOLUS`), which is above one step: the stricter
-        // of the two is the honest one. The ceiling is the largest value
-        // setting 112 can hold, 25 U (`engine::pump::Device::new`).
+        // of the two is the honest one. The ceiling is the nominal family
+        // maximum; a connected pump's live cap is read from setting 112
+        // (`engine::pump::Ctx::device`), defaulting to 30 U when unset.
         bolus: Some(NominalBounds {
             min: amount(100),
             max: amount(25_000),

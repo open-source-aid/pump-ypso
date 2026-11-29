@@ -16,6 +16,8 @@ pub const SEQ_HISTORY_ALARMS: u16 = 66;
 pub const SEQ_HISTORY_EVENTS: u16 = 67;
 pub const AUTO_STOP_TIMEOUT: u16 = 69;
 
+pub const BOLUS_AMOUNT_CAP: u16 = 112;
+
 pub const BASAL_RATE_CAP: u16 = 113;
 pub const BASAL_RATE_MIN: u16 = 114;
 pub const BASAL_RATE_MAX: u16 = 115;

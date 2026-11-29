@@ -1559,11 +1559,12 @@ fn a_rate_bolus_too_fast_is_out_of_limits() {
 fn a_rate_bolus_of_too_many_micro_boluses_is_out_of_limits() {
     let mut device = sim();
     device.settings.insert(setting::BOLUS_STEP_SELECTION, 5);
-    device.settings.insert(BOLUS_AMOUNT_CAP, 2_500);
+    device.settings.insert(BOLUS_AMOUNT_CAP, 3_000);
     let mut run = Run::new(device, &Blob::default());
     run.status();
+    // 30 U at the 0.10 U micro-step is 300 micro-boluses, past the 256 cap.
     assert_eq!(
-        run.run(rate_bolus(25_000, 100_000)),
+        run.run(rate_bolus(30_000, 100_000)),
         Outcome::Refused(Refusal::OutOfLimits)
     );
     assert_eq!(immediate_count(&run.harness.device), 0);
