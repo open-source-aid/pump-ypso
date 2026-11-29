@@ -121,7 +121,7 @@ impl Ctx {
             Plan::Extended(amount, duration) => {
                 // A user's extended bolus is not the engine's temp-basal
                 // emulation, so a later temp-basal cancel must leave it alone.
-                let outcome = self.extended_bolus(amount, duration).await?;
+                let outcome = self.extended_bolus(amount, duration, false).await?;
                 self.emulated_temp_basal.set(false);
                 return Ok(outcome);
             }

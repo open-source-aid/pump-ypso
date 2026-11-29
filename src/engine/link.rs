@@ -105,6 +105,11 @@ pub(crate) struct Ctx {
     /// that bolus too; a user-commanded extended bolus leaves it clear so a
     /// temp-basal cancel never touches it.
     pub(crate) emulated_temp_basal: Cell<bool>,
+    /// Sequences of extended boluses the engine started to emulate a temp basal,
+    /// so their history records can be marked `emulated` — a user's extended
+    /// bolus is otherwise indistinguishable in the pump's log. Bounded; the
+    /// oldest are dropped once past the history window.
+    pub(crate) emulation_sequences: RefCell<alloc::vec::Vec<u32>>,
     pub(crate) current: Cell<CommandId>,
     pub(crate) utc_offset: i32,
     pub(crate) variant: &'static str,
@@ -163,6 +168,7 @@ impl Ctx {
             current: Cell::new(CommandId::new(0)),
             unpaired: Cell::new(false),
             emulated_temp_basal: Cell::new(false),
+            emulation_sequences: RefCell::new(alloc::vec::Vec::new()),
             session,
             utc_offset,
             variant,

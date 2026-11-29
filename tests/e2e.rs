@@ -364,6 +364,42 @@ fn the_zero_rate_tbr_runs_past_the_bolus_when_the_pump_does_not_signal_tbr_end()
 
 #[cfg(feature = "delivery")]
 #[test]
+fn an_emulated_temp_basal_bolus_is_stamped_in_history_a_users_is_not() {
+    // The engine's temp-basal emulation is an extended bolus; its history record
+    // is marked `emulated` so a host keeps it out of its own bolus accounting.
+    let mut run = Run::new(sim(), &Blob::default());
+    run.status();
+    assert_eq!(
+        run.run(absolute(820, HALF_HOUR)),
+        Outcome::Completed(Report::Done)
+    );
+    let stamped = run.history(0).into_iter().find_map(|e| match e.event {
+        HistoryEvent::Bolus {
+            kind: BolusKind::Extended,
+            emulated,
+            ..
+        } => Some(emulated),
+        _ => None,
+    });
+    assert_eq!(stamped, Some(true));
+
+    // A user's own extended bolus, identical in the pump's log, is not stamped.
+    let mut run = Run::new(sim(), &Blob::default());
+    run.status();
+    assert_eq!(run.run(extended()), Outcome::Completed(Report::Done));
+    let stamped = run.history(0).into_iter().find_map(|e| match e.event {
+        HistoryEvent::Bolus {
+            kind: BolusKind::Extended,
+            emulated,
+            ..
+        } => Some(emulated),
+        _ => None,
+    });
+    assert_eq!(stamped, Some(false));
+}
+
+#[cfg(feature = "delivery")]
+#[test]
 fn delivers_an_absolute_temp_basal_as_an_extended_bolus() {
     let mut run = Run::new(sim(), &Blob::default());
     run.status();
@@ -915,6 +951,7 @@ fn bolus(
         duration: Duration::from_secs(minutes * 60),
         automatic: false,
         in_progress,
+        emulated: false,
     }
 }
 

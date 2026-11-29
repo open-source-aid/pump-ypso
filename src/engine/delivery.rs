@@ -110,6 +110,10 @@ const FALLBACK_SUSPEND: u64 = 30;
 /// end so a Dose-pump end-of-TBR alarm never fires. The host is told the bolus
 /// window, never this padded value.
 const ZERO_RATE_EXTENSION: u64 = 15;
+/// How many recent emulation extended-bolus sequences the engine remembers to
+/// mark their history records. Comfortably more than fit in the pump's history
+/// window; the oldest are dropped past it.
+const EMULATION_MEMORY: usize = 64;
 const SLOW_STEP: u64 = 15;
 const STRETCH_LIMIT: u64 = 60;
 const STEP_ITERS: usize = 64;
@@ -296,6 +300,7 @@ impl Ctx {
         &self,
         amount: InsulinAmount,
         duration: Duration,
+        emulated: bool,
     ) -> Step<Outcome> {
         if !self.extended() {
             return Ok(refused(Refusal::Unsupported));
@@ -324,6 +329,17 @@ impl Ctx {
         let state = self.bolus_state().await.map_err(unknown)?;
         if state.extended_sequence <= 0 || state.extended_total != amount {
             return Err(Halt::Unknown);
+        }
+        if emulated {
+            // Remember this bolus's sequence so its history record is marked as
+            // the engine's emulation, not a user's extended bolus. The firmware
+            // keeps the sequence across the in-place completion, so one entry
+            // covers both the in-progress and finished forms. Keep the newest
+            // few; the oldest drop off once past the history window.
+            let mut seqs = self.emulation_sequences.borrow_mut();
+            seqs.push(state.extended_sequence as u32);
+            let excess = seqs.len().saturating_sub(EMULATION_MEMORY);
+            seqs.drain(0..excess);
         }
         self.apply(Transition::ExtendedStarted { amount, duration });
         Ok(done())
@@ -426,7 +442,7 @@ impl Ctx {
             self.set_percent_tbr(Percent::new(0), suppression, span)
                 .await?;
             self.cancel_extended().await?;
-            self.extended_bolus(amount, span).await?;
+            self.extended_bolus(amount, span, true).await?;
             // This extended bolus stands in for the temp basal: a later
             // CancelTempBasal must stop it, not just lift the 0% TBR.
             self.emulated_temp_basal.set(true);

@@ -113,6 +113,8 @@ fn event(raw: &Raw) -> Option<HistoryEvent> {
         duration,
         automatic: false,
         in_progress,
+        // Stamped in `entries`, which knows the engine's emulation sequences.
+        emulated: false,
     };
     let temp_basal = |percent: u16, duration, phase| HistoryEvent::TempBasal {
         rate: TempBasalRate::Percent(Percent::new(percent)),
@@ -374,7 +376,14 @@ impl Ctx {
                         offset -= step;
                     }
                 }
-                let event = log.decode(&raw)?;
+                let mut event = log.decode(&raw)?;
+                // The pump's history cannot tell the engine's own temp-basal
+                // emulation from a user's extended bolus — the records are
+                // identical — so stamp the ones the engine started, matched by the
+                // sequence the firmware preserves through the in-place completion.
+                if let HistoryEvent::Bolus { emulated, .. } = &mut event {
+                    *emulated = self.emulation_sequences.borrow().contains(&raw.sequence);
+                }
                 let pump_time = raw.pump_time();
                 Some(HistoryEntry {
                     sequence: log.sequence(&raw),
