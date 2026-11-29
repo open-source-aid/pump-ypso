@@ -183,6 +183,23 @@ impl Ctx {
             .unwrap_or_default()
     }
 
+    /// The BLE service versions as read at connect, for the host to record which
+    /// revision a pump runs (e.g. whether its history service is 1.2 or later).
+    pub(crate) fn service_versions(&self) -> alloc::vec::Vec<(String, String)> {
+        self.link
+            .borrow()
+            .as_ref()
+            .map(|v| {
+                alloc::vec![
+                    ("pump".into(), alloc::format!("{}", v.pump)),
+                    ("master".into(), v.master.clone()),
+                    ("history".into(), alloc::format!("{}", v.history)),
+                    ("control".into(), alloc::format!("{}", v.control)),
+                ]
+            })
+            .unwrap_or_default()
+    }
+
     async fn ble(&self, op: BleOp) -> BleResult {
         let result = io::ble(&self.io, op).await;
         if matches!(result, BleResult::Disconnected | BleResult::Timeout) {

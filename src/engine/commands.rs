@@ -68,6 +68,7 @@ impl Ctx {
             variant: self.variant,
             limits: device.limits.clone(),
             capabilities: capabilities(),
+            versions: self.service_versions(),
         })));
         self.device.replace(device);
         let status = self.status(self.therapy()).await?;
