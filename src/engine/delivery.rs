@@ -114,6 +114,12 @@ const ZERO_RATE_EXTENSION: u64 = 15;
 /// mark their history records. Comfortably more than fit in the pump's history
 /// window; the oldest are dropped past it.
 const EMULATION_MEMORY: usize = 64;
+/// Minutes of headroom below which a maintained 0% TBR is renewed. The 0% is the
+/// floor the emulation rests on, not a per-command setting; keeping a running one
+/// spares the pump a lift back to its own profile on every cycle. It is renewed
+/// only on a host command and only this close to expiry, so a silent host still
+/// lets it lapse at the fail-safe.
+const TBR_RENEW_FLOOR: u64 = 10;
 const SLOW_STEP: u64 = 15;
 const STRETCH_LIMIT: u64 = 60;
 const STEP_ITERS: usize = 64;
@@ -350,6 +356,18 @@ impl Ctx {
     /// capped absolute temp basal does not leave the host modelling a longer dose
     /// than the pump will deliver (which, for a rate below the scheduled basal,
     /// would read IOB low and oversize the next dose if the host went silent).
+    /// Minutes left on a running 0% TBR, if that is the pump's current state —
+    /// the maintained floor the emulation rests on. `None` when no 0% is running
+    /// or the status frame carries no remaining, which both force a fresh one.
+    async fn zero_suppression_minutes(&self) -> Step<Option<u64>> {
+        let system = self.system().await?;
+        Ok(if system.percent == 0 {
+            system.remaining.filter(|r| *r >= 0).map(|r| r as u64)
+        } else {
+            None
+        })
+    }
+
     async fn set_percent_tbr(
         &self,
         percent: Percent,
@@ -416,7 +434,24 @@ impl Ctx {
             // flag. Then lay down the native 0% TBR (no extended bolus, no gate).
             self.cancel_extended().await?;
             let span = Duration::from_secs(minutes * 60);
-            self.set_percent_tbr(Percent::new(0), span, span).await?;
+            // The 0% is a maintained floor, not a per-command setting: keep a
+            // running one that still has headroom rather than lifting it to 100%
+            // and re-laying it, since each lift resumes the pump's own profile for
+            // the round-trip. Renew only near expiry — and only here, on a host
+            // command, so a silent host still lets it lapse. On a keep, refresh
+            // the reported temp basal without touching the pump.
+            if self
+                .zero_suppression_minutes()
+                .await?
+                .is_some_and(|r| r >= TBR_RENEW_FLOOR)
+            {
+                self.apply(Transition::TempBasalStarted {
+                    rate: TempBasalRate::Percent(Percent::new(0)),
+                    duration: span,
+                });
+            } else {
+                self.set_percent_tbr(Percent::new(0), span, span).await?;
+            }
             return Ok(done());
         }
         if !self.extended() {
@@ -440,8 +475,24 @@ impl Ctx {
             // pump's limit. The host is told `span`, the bolus window.
             let pad = if tbr_end { ZERO_RATE_EXTENSION } else { 0 };
             let suppression = Duration::from_secs((window + pad) * 60);
-            self.set_percent_tbr(Percent::new(0), suppression, span)
-                .await?;
+            // Keep a running 0% that already outlasts this bolus rather than
+            // lifting and re-laying it every cycle; renew (lifting to 100% first)
+            // only when its remaining no longer covers the bolus window, so the
+            // pump's profile never resumes under a delivering bolus. A keep just
+            // refreshes the reported temp basal.
+            if self
+                .zero_suppression_minutes()
+                .await?
+                .is_some_and(|r| r >= window)
+            {
+                self.apply(Transition::TempBasalStarted {
+                    rate: TempBasalRate::Percent(Percent::new(0)),
+                    duration: span,
+                });
+            } else {
+                self.set_percent_tbr(Percent::new(0), suppression, span)
+                    .await?;
+            }
             self.cancel_extended().await?;
             self.extended_bolus(amount, span, true).await?;
             // This extended bolus stands in for the temp basal: a later

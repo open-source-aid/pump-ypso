@@ -850,6 +850,42 @@ fn clearing_a_temp_basal_before_an_unconfirmed_one_is_unknown() {
 
 #[cfg(feature = "delivery")]
 #[test]
+fn a_suspend_that_cannot_read_the_running_tbr_surfaces_the_failure() {
+    let mut run = Run::new(pump(), &Blob::default());
+    run.status();
+    // The status read that checks for a maintained 0% to keep fails; the failure
+    // is surfaced, not swallowed into a silent re-lay.
+    run.harness.device.answer = Some((uuids::GET_SYSTEM_STATUS, vec![0u8; 5]));
+    assert!(matches!(
+        run.run(absolute(0)),
+        Outcome::Failed(_) | Outcome::Unknown
+    ));
+}
+
+#[cfg(feature = "delivery")]
+#[test]
+fn a_running_0pct_tbr_is_kept_not_relaid_while_it_covers_the_bolus() {
+    let mut run = Run::new(pump(), &Blob::default());
+    // Setting 120 = 0 pads the 0% to window + 15, so it keeps covering the bolus
+    // across a cycle rather than being torn down and re-laid.
+    run.harness
+        .device
+        .sim
+        .settings
+        .insert(setting::TBR_END_NOT_INDICATED, 0);
+    run.status();
+    assert_eq!(run.run(absolute(1_200)), Outcome::Completed(Report::Done));
+    // The 0% now has margin over the bolus. A refuse on StartStopTbr is the
+    // sentinel: re-laying the TBR would fail with it, so success proves the next
+    // command kept the running 0% and only replaced the bolus.
+    run.harness.device.refuse = Some((uuids::START_STOP_TBR, 0xB0));
+    assert_eq!(run.run(absolute(820)), Outcome::Completed(Report::Done));
+    // A suspend likewise keeps the running 0% rather than re-laying it.
+    assert_eq!(run.run(absolute(0)), Outcome::Completed(Report::Done));
+}
+
+#[cfg(feature = "delivery")]
+#[test]
 fn a_temp_basal_whose_clear_is_refused_is_reported() {
     let mut run = Run::new(pump(), &Blob::default());
     run.status();
