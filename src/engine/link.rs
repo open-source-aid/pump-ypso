@@ -797,11 +797,11 @@ impl Ctx {
 pub(crate) async fn offline_pair(
     io: Shared,
     address: Address,
-    server_key: Option<KeyRef>,
+    host_key: Option<KeyRef>,
     utc_offset: i32,
     variant: &'static str,
 ) -> (Outcome, Option<Ctx>) {
-    let Some(server_key) = server_key else {
+    let Some(host_key) = host_key else {
         return (Outcome::Refused(Refusal::NotPaired), None);
     };
     // The serial and credentials come from a provisioning record when one exists, otherwise they are
@@ -843,10 +843,10 @@ pub(crate) async fn offline_pair(
         // The server's public key for the blob's field: the same agreement against the base point.
         let mut basepoint = [0u8; 32];
         basepoint[0] = 9;
-        let server_public = io::key_agree(&io, server_key.clone(), basepoint)
+        let server_public = io::key_agree(&io, host_key.clone(), basepoint)
             .await
             .ok_or(Halt::Failed(Failure::KeyRejected))?;
-        let shared = io::key_agree(&io, server_key.clone(), offer.pump_public)
+        let shared = io::key_agree(&io, host_key.clone(), offer.pump_public)
             .await
             .ok_or(Halt::Failed(Failure::KeyRejected))?;
         let k_s = hchacha20(&shared);

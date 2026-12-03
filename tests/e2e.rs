@@ -1969,7 +1969,7 @@ fn exercise() -> Recorder<YpsoSim> {
     // credentials from — after it, a pair is refused before any BLE op.
     run.run(Command::Pair {
         address: Address::new(MAC),
-        server_key: Some(KeyRef::new("server")),
+        host_key: Some(KeyRef::new("server")),
     });
     run.run(Command::Unpair);
     run.harness.device
@@ -2054,7 +2054,7 @@ fn an_offline_pair_rekeys_the_pump_and_persists_the_agreed_session() {
 
     let outcome = run.run(Command::Pair {
         address: Address::new(MAC),
-        server_key: Some(KeyRef::new("server")),
+        host_key: Some(KeyRef::new("server")),
     });
 
     assert_eq!(outcome, Outcome::Completed(Report::Done));
@@ -2072,7 +2072,7 @@ fn a_sealed_command_works_under_the_freshly_paired_key() {
     assert_eq!(
         run.run(Command::Pair {
             address: Address::new(MAC),
-            server_key: Some(KeyRef::new("server")),
+            host_key: Some(KeyRef::new("server")),
         }),
         Outcome::Completed(Report::Done)
     );
@@ -2084,12 +2084,12 @@ fn a_sealed_command_works_under_the_freshly_paired_key() {
 }
 
 #[test]
-fn an_offline_pair_without_a_server_key_is_refused() {
+fn an_offline_pair_without_a_host_key_is_refused() {
     let mut run = Run::new(sim(), &Blob::default());
     assert_eq!(
         run.run(Command::Pair {
             address: Address::new(MAC),
-            server_key: None,
+            host_key: None,
         }),
         Outcome::Refused(Refusal::NotPaired)
     );
@@ -2104,7 +2104,7 @@ fn an_offline_pair_on_an_opn_pump_is_cleanly_unsupported() {
     assert_eq!(
         run.run(Command::Pair {
             address: Address::new(MAC),
-            server_key: Some(KeyRef::new("server")),
+            host_key: Some(KeyRef::new("server")),
         }),
         Outcome::Refused(Refusal::Unsupported)
     );
@@ -2130,7 +2130,7 @@ fn an_offline_pair_bootstraps_a_fresh_pump_from_the_address_alone() {
     assert_eq!(
         run.run(Command::Pair {
             address: Address::new(MAC),
-            server_key: Some(KeyRef::new("server")),
+            host_key: Some(KeyRef::new("server")),
         }),
         Outcome::Completed(Report::Done)
     );
@@ -2155,7 +2155,7 @@ fn an_offline_pair_with_no_record_and_a_foreign_address_is_refused() {
     assert_eq!(
         run.run(Command::Pair {
             address: Address::new([0x00, 0x11, 0x22, 0x33, 0x44, 0x55]),
-            server_key: Some(KeyRef::new("server")),
+            host_key: Some(KeyRef::new("server")),
         }),
         Outcome::Refused(Refusal::NotPaired)
     );
@@ -2171,7 +2171,7 @@ fn offline_pair_survives_a_fault_at_every_step(fault: Fault) {
         run.harness.faults.insert(before + step, fault);
         let id = run.submit(Command::Pair {
             address: Address::new(MAC),
-            server_key: Some(KeyRef::new("server")),
+            host_key: Some(KeyRef::new("server")),
         });
         let mut outcome = run.outcome(id);
         while outcome.is_none() {
@@ -2253,7 +2253,7 @@ fn an_offline_pair_reads_the_offer_with_no_credential_when_none_can_be_derived()
     run.restart();
     let outcome = run.run(Command::Pair {
         address: Address::new(MAC),
-        server_key: Some(KeyRef::new("server")),
+        host_key: Some(KeyRef::new("server")),
     });
     assert!(
         matches!(outcome, Outcome::Failed(_) | Outcome::Unknown),
@@ -2284,7 +2284,7 @@ fn pair_against(device: BadOffer) -> Outcome {
     let mut run = Run::new(device, &Blob::default());
     run.run(Command::Pair {
         address: Address::new(MAC),
-        server_key: Some(KeyRef::new("server")),
+        host_key: Some(KeyRef::new("server")),
     })
 }
 
@@ -2319,7 +2319,7 @@ fn an_offline_pair_steers_an_all_zero_random_prefix_away_from_zero() {
     assert_eq!(
         run.run(Command::Pair {
             address: Address::new(MAC),
-            server_key: Some(KeyRef::new("server")),
+            host_key: Some(KeyRef::new("server")),
         }),
         Outcome::Completed(Report::Done)
     );
@@ -2332,7 +2332,7 @@ fn an_offline_pair_steers_an_all_zero_random_prefix_away_from_zero() {
 fn an_offline_pair_that_cannot_store_after_an_incomplete_write_fails_on_the_host() {
     let pair = || Command::Pair {
         address: Address::new(MAC),
-        server_key: Some(KeyRef::new("server")),
+        host_key: Some(KeyRef::new("server")),
     };
     // Probe: time out the blob write to learn where the session wrap lands.
     let mut probe = Run::new(sim(), &Blob::default());
@@ -2367,7 +2367,7 @@ fn an_offline_pair_counts_from_the_wall_clock_when_it_is_known() {
     assert_eq!(
         run.run(Command::Pair {
             address: Address::new(MAC),
-            server_key: Some(KeyRef::new("server")),
+            host_key: Some(KeyRef::new("server")),
         }),
         Outcome::Completed(Report::Done)
     );

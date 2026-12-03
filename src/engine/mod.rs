@@ -112,17 +112,17 @@ impl YpsoEngine {
                 id,
                 Command::Pair {
                     address,
-                    server_key,
+                    host_key,
                 },
             )) = self.queue.front()
             {
-                let (id, address, server_key) = (*id, *address, server_key.clone());
+                let (id, address, host_key) = (*id, *address, host_key.clone());
                 self.queue.pop_front();
                 self.event(Event::Started { id });
                 let task = Box::pin(offline_pair(
                     self.io.clone(),
                     address,
-                    server_key,
+                    host_key,
                     self.utc_offset,
                     self.variant,
                 ));
