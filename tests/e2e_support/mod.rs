@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use pump_shared::{
     Address, Advertisement, Command, CommandId, Config, Driver, Engine, Event, HistoryEntry,
-    InsulinAmount, Outcome, PumpStatus, Report, Sequence, Slot,
+    InsulinAmount, Outcome, PumpStatus, Report, Sequence, Slot, TempBasalStrategy,
 };
 use pump_ypso::protocol::{setting, uuids, KEY_LEN};
 use pump_ypso::sim::{YpsoSim, PASSWORD_LEN};
@@ -104,6 +104,30 @@ pub fn engine() -> Box<dyn Engine> {
     DRIVER.new_engine(variant, Config::default())
 }
 
+/// An engine configured for the native percentage temp-basal strategy (B),
+/// otherwise identical to [`engine`] (which uses the default emulation, A).
+#[allow(dead_code)]
+pub fn native_engine() -> Box<dyn Engine> {
+    let adv = Advertisement {
+        address: Address::new(MAC),
+        name: Some("YpsoPump_10155555"),
+        service_uuids: &[],
+        manufacturer: None,
+        rssi: -50,
+    };
+    let variant = DRIVER
+        .matches(&adv)
+        .expect("a YpsoPump advertisement")
+        .variant;
+    DRIVER.new_engine(
+        variant,
+        Config {
+            temp_basal: TempBasalStrategy::NativePercentPreferred,
+            ..Config::default()
+        },
+    )
+}
+
 pub fn sim() -> YpsoSim {
     configure(YpsoSim::new(KEY, PASSWORD))
 }
@@ -143,6 +167,17 @@ impl<D: SimDevice> Run<D> {
         let mut run = Self {
             harness: harness(device, blob),
             engine: engine(),
+        };
+        run.settle();
+        run
+    }
+
+    /// A run whose engine uses the native percentage temp-basal strategy (B).
+    #[allow(dead_code)]
+    pub fn native(device: D, blob: &Blob) -> Self {
+        let mut run = Self {
+            harness: harness(device, blob),
+            engine: native_engine(),
         };
         run.settle();
         run

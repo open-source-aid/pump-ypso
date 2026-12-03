@@ -22,8 +22,8 @@ use e2e_support::*;
 use pump_shared::{
     Action, Basal, BasalProfile, BasalRate, BasalSegment, BleOp, BleResult, Bolus, Command,
     Completion, CompletionError, Driver, EngineState, Event, Extended, Failure, Notification, OpId,
-    Outcome, Percent, PumpMode, Refusal, Report, Secret, Sequence, Slot, TempBasalRate, Timestamp,
-    Uuid,
+    Outcome, Percent, PumpMode, PumpStatus, Refusal, Report, Secret, Sequence, Slot, TempBasalRate,
+    Timestamp, Uuid,
 };
 use pump_ypso::protocol::{setting, uuids, NONCE_LEN};
 use pump_ypso::sim::{crc16, YpsoSim};
@@ -1010,6 +1010,257 @@ fn a_running_temp_basal_without_a_remaining_field_is_unknown() {
     run.status();
     run.harness.device.answer = Some((uuids::GET_SYSTEM_STATUS, status));
     assert_eq!(run.status().therapy.basal, Basal::Unknown);
+}
+
+// --- Native percentage temp-basal strategy (MODE B) -------------------------
+
+#[cfg(feature = "delivery")]
+fn nsim() -> YpsoSim {
+    // Strategy B needs the pump's own profile as the percentage reference, and
+    // this driver reads it only from the active A bank (selection == 3).
+    let mut sim = sim();
+    sim.settings.insert(setting::BASAL_PROFILE_SELECTION, 3);
+    // Pump does not signal temp-basal end, so a native TBR is padded past its
+    // window (the no-padding case is covered by the test that sets this to 1).
+    sim.settings.insert(setting::TBR_END_NOT_INDICATED, 0);
+    sim
+}
+
+#[cfg(feature = "delivery")]
+fn temp_rate(status: &PumpStatus) -> TempBasalRate {
+    match status.therapy.basal {
+        Basal::Temporary { rate, .. } => rate,
+        ref other => panic!("not a temporary basal: {other:?}"),
+    }
+}
+
+#[cfg(feature = "delivery")]
+fn abs(milli: u32) -> TempBasalRate {
+    TempBasalRate::Absolute(BasalRate::from_milliunits_per_hour(milli))
+}
+
+#[cfg(feature = "delivery")]
+#[test]
+fn a_native_temp_basal_runs_as_a_percentage_and_reports_absolute() {
+    // Base 0.80 U/h (slot 80), request 1.20 U/h -> 150%, within the gate: enacted
+    // as a native 150% TBR and reported back, both live and in status, in absolute.
+    let mut run = Run::native(Pump::new(nsim()), &Blob::default());
+    run.status();
+    assert_eq!(run.run(absolute(1_200)), Outcome::Completed(Report::Done));
+    assert_eq!(temp_rate(&run.status()), abs(1_200));
+}
+
+#[cfg(feature = "delivery")]
+#[test]
+fn a_second_native_temp_basal_clears_the_running_one_first() {
+    // The first leaves a running 150%; the second (200%) is not over a 0%, but the
+    // reference driver clears any running TBR to 100% before re-programming, so
+    // the clear path runs and the new rate is reported in absolute.
+    let mut run = Run::native(Pump::new(nsim()), &Blob::default());
+    run.status();
+    assert_eq!(run.run(absolute(1_200)), Outcome::Completed(Report::Done));
+    assert_eq!(run.run(absolute(1_600)), Outcome::Completed(Report::Done));
+    assert_eq!(temp_rate(&run.status()), abs(1_600));
+}
+
+#[cfg(feature = "delivery")]
+#[test]
+fn a_native_temp_basal_above_the_long_scale_uses_the_short_regime() {
+    // 225% is above the 200% long-regime scale yet within the 250% ceiling and
+    // within 5%: enacted natively on the short regime.
+    let mut run = Run::native(Pump::new(nsim()), &Blob::default());
+    run.status();
+    assert_eq!(run.run(absolute(1_800)), Outcome::Completed(Report::Done));
+    assert_eq!(temp_rate(&run.status()), abs(1_800));
+}
+
+#[cfg(feature = "delivery")]
+#[test]
+fn a_native_temp_basal_without_the_end_signal_uses_no_padding() {
+    // Setting 120 != 0 means the pump signals temp-basal end, so the native TBR
+    // is programmed without the end-avoidance padding.
+    let mut sim = nsim();
+    sim.settings.insert(setting::TBR_END_NOT_INDICATED, 1);
+    let mut run = Run::native(Pump::new(sim), &Blob::default());
+    run.status();
+    assert_eq!(run.run(absolute(1_200)), Outcome::Completed(Report::Done));
+    assert_eq!(temp_rate(&run.status()), abs(1_200));
+}
+
+#[cfg(feature = "delivery")]
+#[test]
+fn a_native_temp_basal_over_the_ceiling_falls_back_to_the_emulation() {
+    // 300% requested, clamped to the 250% ceiling -> more than 5% short, and an
+    // extended bolus is available, so it declines to the emulation: a 0% TBR
+    // (reported as absolute 0) plus a running extended bolus.
+    let mut run = Run::native(Pump::new(nsim()), &Blob::default());
+    run.status();
+    assert_eq!(run.run(absolute(2_400)), Outcome::Completed(Report::Done));
+    let status = run.status();
+    assert_eq!(temp_rate(&status), abs(0));
+    assert!(matches!(status.therapy.extended, Extended::Running { .. }));
+}
+
+#[cfg(feature = "delivery")]
+#[test]
+fn a_native_temp_basal_against_an_unread_bank_falls_back() {
+    // The active bank is not the A bank this driver reads, so the percentage has
+    // no reference: it declines to the emulation.
+    let mut sim = nsim();
+    sim.settings.insert(setting::BASAL_PROFILE_SELECTION, 5);
+    let mut run = Run::native(Pump::new(sim), &Blob::default());
+    run.status();
+    assert_eq!(run.run(absolute(1_200)), Outcome::Completed(Report::Done));
+    assert!(matches!(
+        run.status().therapy.extended,
+        Extended::Running { .. }
+    ));
+}
+
+#[cfg(feature = "delivery")]
+#[test]
+fn a_native_temp_basal_with_no_scheduled_basal_falls_back() {
+    // The scheduled basal at this hour is zero, so there is nothing to take a
+    // percentage of: it declines to the emulation.
+    let mut sim = nsim();
+    sim.settings.insert(setting::basal_a(12), 0);
+    let mut run = Run::native(Pump::new(sim), &Blob::default());
+    run.status();
+    assert_eq!(run.run(absolute(1_200)), Outcome::Completed(Report::Done));
+    assert!(matches!(
+        run.status().therapy.extended,
+        Extended::Running { .. }
+    ));
+}
+
+#[cfg(all(feature = "opn", feature = "delivery"))]
+#[test]
+fn a_native_temp_basal_without_a_fallback_enacts_the_clamped_percentage() {
+    // An OPN pump (pump_base 1.0) has no extended bolus, so no emulation to fall
+    // back to: a rate the ceiling clamps is enacted natively regardless. 300%
+    // clamps to the 250% ceiling and reports 0.80 * 250% = 2.00 U/h.
+    let mut pump = opn();
+    pump.versions.pump_base = "1.0".into();
+    pump.settings.insert(setting::BASAL_PROFILE_SELECTION, 3);
+    let mut run = Run::native(Pump::new(pump), &Blob::opn());
+    run.status();
+    assert_eq!(run.run(absolute(2_400)), Outcome::Completed(Report::Done));
+    assert_eq!(temp_rate(&run.status()), abs(2_000));
+}
+
+#[cfg(all(feature = "opn", feature = "delivery"))]
+#[test]
+fn a_native_rate_that_rounds_below_one_percent_without_a_fallback_is_refused() {
+    // An OPN pump (no extended bolus), so no fallback. 0.04 U/h against a 0.80
+    // base rounds to 0%, and nothing can stand in: refused, not a silent suspend.
+    let mut pump = opn();
+    pump.versions.pump_base = "1.0".into();
+    pump.settings.insert(setting::BASAL_PROFILE_SELECTION, 3);
+    let mut run = Run::native(Pump::new(pump), &Blob::opn());
+    assert_eq!(run.run(absolute(4)), Outcome::Refused(Refusal::OutOfLimits));
+}
+
+#[cfg(feature = "delivery")]
+#[test]
+fn a_native_temp_basal_appears_in_history_as_an_absolute_rate() {
+    // History logs a TBR as a percentage; under the native strategy the driver
+    // resolves it to the delivered absolute rate against the pump's own profile.
+    let mut run = Run::native(Pump::new(nsim()), &Blob::default());
+    run.status();
+    assert!(matches!(
+        run.run(Command::Bolus { amount: units(500) }),
+        Outcome::Completed(_)
+    ));
+    assert_eq!(run.run(absolute(1_200)), Outcome::Completed(Report::Done));
+    let entries = run.history(0);
+    let rates: Vec<_> = entries
+        .iter()
+        .filter_map(|e| match &e.event {
+            pump_shared::HistoryEvent::TempBasal { rate, .. } => Some(*rate),
+            _ => None,
+        })
+        .collect();
+    assert!(rates.contains(&abs(1_200)), "{rates:?}");
+}
+
+#[cfg(feature = "delivery")]
+#[test]
+fn an_emulated_tbr_under_the_native_strategy_stays_a_percentage_in_history() {
+    // With an unreadable bank the native strategy emulates; its 0% TBR has no
+    // profile to resolve against, so it stays a percentage in history.
+    let mut sim = nsim();
+    sim.settings.insert(setting::BASAL_PROFILE_SELECTION, 5);
+    let mut run = Run::native(Pump::new(sim), &Blob::default());
+    run.status();
+    assert_eq!(run.run(absolute(1_200)), Outcome::Completed(Report::Done));
+    let entries = run.history(0);
+    assert!(
+        entries.iter().any(|e| matches!(
+            &e.event,
+            pump_shared::HistoryEvent::TempBasal {
+                rate: TempBasalRate::Percent(_),
+                ..
+            }
+        )),
+        "{entries:?}"
+    );
+}
+
+#[cfg(feature = "delivery")]
+#[test]
+fn a_native_temp_basal_whose_write_is_refused_is_surfaced() {
+    // The profile reads succeed and the percentage is within the gate, but the
+    // pump refuses the TBR write; the refusal is surfaced, not swallowed.
+    let mut run = Run::native(Pump::new(nsim()), &Blob::default());
+    run.status();
+    run.harness.device.refuse = Some((uuids::START_STOP_TBR, 0xB0));
+    assert_eq!(run.run(absolute(1_200)), Outcome::Refused(Refusal::Busy));
+}
+
+#[cfg(feature = "delivery")]
+#[test]
+fn a_native_temp_basal_surfaces_a_failure_reading_its_reference() {
+    // A read failing anywhere in the native path (the profile reference or the
+    // TBR write) is surfaced, not hung or silently dropped.
+    for gap in 0..24 {
+        let mut run = Run::native(Pump::new(nsim()), &Blob::default());
+        run.status();
+        let first = run.harness.transcript.len() + 1;
+        run.harness.faults.insert(first + gap, Fault::BleTimeout);
+        let id = run.submit(absolute(1_200));
+        assert!(run.outcome(id).is_some());
+    }
+}
+
+#[cfg(feature = "delivery")]
+#[test]
+fn a_native_status_surfaces_a_failure_reading_the_reference() {
+    // Resolving a running native TBR to absolute reads the profile reference; a
+    // failure there is surfaced on the status command.
+    for gap in 0..22 {
+        let mut run = Run::native(Pump::new(nsim()), &Blob::default());
+        run.status();
+        assert_eq!(run.run(absolute(1_200)), Outcome::Completed(Report::Done));
+        let first = run.harness.transcript.len() + 1;
+        run.harness.faults.insert(first + gap, Fault::BleTimeout);
+        let id = run.submit(Command::Status);
+        assert!(run.outcome(id).is_some());
+    }
+}
+
+#[cfg(feature = "delivery")]
+#[test]
+fn a_native_history_surfaces_a_failure_reading_the_profile() {
+    // History resolution reads the profile; a failure there is surfaced on the
+    // read-history command.
+    for gap in 0..40 {
+        let mut run = Run::native(Pump::new(nsim()), &Blob::default());
+        run.status();
+        let first = run.harness.transcript.len() + 1;
+        run.harness.faults.insert(first + gap, Fault::BleTimeout);
+        let id = run.submit(read_all());
+        assert!(run.outcome(id).is_some());
+    }
 }
 
 #[test]

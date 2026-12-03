@@ -13,7 +13,7 @@ use core::cell::{Cell, RefCell};
 
 use pump_shared::{
     Address, BleOp, BleResult, Class, CommandId, Failure, KeyRef, Outcome, Refusal, Report, Secret,
-    Slot,
+    Slot, TempBasalStrategy,
 };
 #[cfg(feature = "diag")]
 use pump_shared::{Event, Notification, NotifyKind};
@@ -122,6 +122,10 @@ pub(crate) struct Ctx {
     pub(crate) current: Cell<CommandId>,
     pub(crate) utc_offset: i32,
     pub(crate) variant: &'static str,
+    /// Which representation an absolute temp basal is delivered through. Fixed
+    /// at construction from the host's [`Config`](pump_shared::Config); a change
+    /// rebuilds the engine, so it never varies over a `Ctx`'s life.
+    pub(crate) temp_basal: TempBasalStrategy,
 }
 
 pub(crate) fn safevar(value: i32) -> Vec<u8> {
@@ -164,6 +168,7 @@ impl Ctx {
         nonces: Nonces,
         utc_offset: i32,
         variant: &'static str,
+        temp_basal: TempBasalStrategy,
     ) -> Self {
         let (write, read, epoch) = session.counters;
         Self {
@@ -181,6 +186,7 @@ impl Ctx {
             session,
             utc_offset,
             variant,
+            temp_basal,
         }
     }
 
@@ -800,6 +806,7 @@ pub(crate) async fn offline_pair(
     host_key: Option<KeyRef>,
     utc_offset: i32,
     variant: &'static str,
+    temp_basal: TempBasalStrategy,
 ) -> (Outcome, Option<Ctx>) {
     let Some(host_key) = host_key else {
         return (Outcome::Refused(Refusal::NotPaired), None);
@@ -835,6 +842,7 @@ pub(crate) async fn offline_pair(
         Nonces::resume([1u8; 16], None),
         utc_offset,
         variant,
+        temp_basal,
     );
 
     let prepared = async {
@@ -945,6 +953,7 @@ mod tests {
             Nonces::resume([7; 16], None),
             0,
             "ypso",
+            TempBasalStrategy::EmulateAbsolute,
         );
         let mut write =
             core::pin::pin!(ctx.write(Characteristic::StartStopBolus, WriteClass::Therapy, &[0]));

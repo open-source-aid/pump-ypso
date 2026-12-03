@@ -189,6 +189,19 @@ impl Ctx {
         Ok(Some(slots))
     }
 
+    /// The pump's scheduled basal rate at the current hour — the reference a
+    /// native percentage TBR converts against. Reads only the one slot in force,
+    /// not the whole profile. `None` when the active bank is not the one this
+    /// driver reads (its percentage then has no reference); the caller emulates.
+    pub(super) async fn base_rate_now(&self) -> Step<Option<BasalRate>> {
+        if self.read_setting(setting::BASAL_PROFILE_SELECTION).await? != 3 {
+            return Ok(None);
+        }
+        let hour = ((self.clock().await? % 86_400) / 3_600) as u16;
+        let slot = self.read_setting(setting::basal_a(hour)).await?.max(0);
+        Ok(Some(BasalRate::from_milliunits_per_hour(milli(slot))))
+    }
+
     async fn cancel_temp_basal(&self) -> Step<Outcome> {
         // An absolute temp basal is emulated as a 0% TBR plus an extended bolus,
         // so cancelling must tear down BOTH — and stop the bolus before lifting

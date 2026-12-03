@@ -11,7 +11,7 @@ use core::time::Duration;
 
 use pump_shared::{
     Approximation, BasalProfile, BasalRate, Event, Failure, InsulinAmount, Outcome, Percent,
-    Refusal, Report, TempBasalRate, Transition,
+    Refusal, Report, TempBasalRate, TempBasalStrategy, Transition,
 };
 
 use super::commands::{done, refused, tbr, HOUR, IMMEDIATE, SLOW};
@@ -382,16 +382,23 @@ impl Ctx {
         percent: Percent,
         programmed: Duration,
         reported: Duration,
+        report: TempBasalRate,
     ) -> Step<()> {
         self.wait_window(false, None).await?;
         self.wait_window(true, Some(programmed)).await?;
-        // A TBR cannot be programmed while the pump is not delivering, and a
-        // running 0% TBR is exactly that — non-delivering — so the firmware's
-        // StartTbr rejects a write over it with 0x86 (its state guard requires
-        // "delivering"). The emulation always lays down a 0% TBR, so clearing
-        // back to 100%, which resumes delivery, is a mandatory step before every
-        // re-issue, not an optional one. Confirmed on the pump: a same-percent
-        // re-issue without the clear fails 0x86 and the loop drops the cycle.
+        // Clear any running TBR back to 100% before programming the new one,
+        // whenever the pump is not already at 100%. This mirrors the reference
+        // driver (BLECommonService.setTbrSafe: clear when the new factor is not
+        // 100% and a TBR is in progress) exactly; every rate laid here is < 100%
+        // (a 0% suppression or a native percentage), so the condition reduces to
+        // "clear unless already at 100%". It is strictly required over a running
+        // 0%, which is non-delivering — the firmware's StartTbr rejects a write
+        // over it with 0x86 (its state guard requires "delivering"). Over a
+        // running non-zero TBR the clear is not strictly required (the pump is
+        // delivering, so StartTbr would accept a re-issue), and skipping it would
+        // avoid a brief phantom resume of the pump's own profile for the
+        // round-trip — but that is an optimisation over the reference driver,
+        // which clears here too, so the reference behaviour is kept.
         let cleared = self.system().await?.percent != 100;
         if cleared {
             self.write(
@@ -414,7 +421,7 @@ impl Ctx {
         .map_err(after)?;
         self.verify_percent(value).await.map_err(after)?;
         self.apply(Transition::TempBasalStarted {
-            rate: TempBasalRate::Percent(percent),
+            rate: report,
             duration: reported,
         });
         Ok(())
@@ -459,9 +466,26 @@ impl Ctx {
                     duration: span,
                 });
             } else {
-                self.set_percent_tbr(Percent::new(0), span, span).await?;
+                self.set_percent_tbr(
+                    Percent::new(0),
+                    span,
+                    span,
+                    TempBasalRate::Percent(Percent::new(0)),
+                )
+                .await?;
             }
             return Ok(done());
+        }
+        // Strategy B: prefer the pump's native percentage TBR. When it can honour
+        // the rate it delivers it directly; otherwise it declines and the
+        // absolute-emulation path below stands in (exactly as the reference
+        // driver falls back to its slow bolus). The emulation is unavailable
+        // without an extended bolus, so on such a pump the native path is not
+        // allowed to decline — it is the only way to run an absolute temp basal.
+        if self.temp_basal == TempBasalStrategy::NativePercentPreferred {
+            if let Some(outcome) = self.native_temp_basal(requested, duration).await? {
+                return Ok(outcome);
+            }
         }
         if !self.extended() {
             return Ok(refused(Refusal::Unsupported));
@@ -499,8 +523,13 @@ impl Ctx {
                     duration: span,
                 });
             } else {
-                self.set_percent_tbr(Percent::new(0), suppression, span)
-                    .await?;
+                self.set_percent_tbr(
+                    Percent::new(0),
+                    suppression,
+                    span,
+                    TempBasalRate::Percent(Percent::new(0)),
+                )
+                .await?;
             }
             self.cancel_extended().await?;
             self.extended_bolus(amount, span, true).await?;
@@ -510,6 +539,99 @@ impl Ctx {
             return Ok(done());
         }
         Ok(refused(Refusal::OutOfLimits))
+    }
+
+    /// Deliver an absolute temp basal as the pump's own percentage TBR,
+    /// converting the requested rate against the pump's stored basal profile —
+    /// the reference driver's `setTempBasalAbsolute` path.
+    ///
+    /// Returns `Some(outcome)` when it has handled the command (enacted a native
+    /// TBR, or refused one it alone could run), or `None` when it declines so the
+    /// caller falls back to the absolute emulation: the active bank is not the
+    /// one this driver reads, the scheduled basal at this hour is zero, or the
+    /// percentage the pump can honour would miss the requested rate by more than
+    /// 5% — exactly where the reference driver declines to its slow bolus.
+    async fn native_temp_basal(
+        &self,
+        requested: BasalRate,
+        duration: Duration,
+    ) -> Step<Option<Outcome>> {
+        // Reference basal: the pump's own scheduled rate at the current hour.
+        // `base_rate_now` yields it only when the active bank is the one this
+        // driver reads; when it is not, the percentage has no reliable reference,
+        // so decline and let the caller emulate.
+        let Some(base_rate) = self.base_rate_now().await? else {
+            return Ok(None);
+        };
+        let base = u64::from(base_rate.milliunits_per_hour());
+        if base == 0 {
+            return Ok(None);
+        }
+        let request = u64::from(requested.milliunits_per_hour());
+        // Truncated integer percent against the pump's own base, matching the
+        // reference driver's `(100 * rate / baseBasalRate).toInt()`.
+        let want = request.saturating_mul(100) / base;
+        let (long_scale, short_scale, long_minutes, short_minutes, tbr_end) = {
+            let device = self.device.borrow();
+            (
+                device.long_scale_max,
+                device.short_scale_max,
+                device.long_minutes,
+                device.short_minutes,
+                device.tbr_end_indicated,
+            )
+        };
+        // Clamp to the pump's percentage ceiling (the short-regime scale).
+        let value = want.min(short_scale);
+        // Enact the native percentage only when it lands within 5% of the
+        // requested rate (reference: `percent / constrained < 1.05`). A miss
+        // declines to the emulation when one exists; without an extended bolus
+        // (an OPN pump) the native percentage is the only way to run an absolute
+        // temp basal, so it is enacted regardless — as the reference driver does.
+        let within = value > 0 && want.saturating_mul(100) < value.saturating_mul(105);
+        if self.extended() && !within {
+            #[cfg(feature = "diag")]
+            self.emit(Event::Log {
+                level: 1,
+                line: alloc::format!(
+                    "ypso tbr-b emulate: want {want}% clamped {value}% base {base}mU/h"
+                ),
+            });
+            return Ok(None);
+        }
+        if value == 0 {
+            // The rate rounds below 1% of scheduled basal and nothing can stand
+            // in: a 0% here would silently suspend, so refuse rather than mislead.
+            return Ok(Some(refused(Refusal::OutOfLimits)));
+        }
+        // Honour the requested duration up to the pump's regime maximum for this
+        // percentage (long regime at or below `long_scale`, else short). A native
+        // non-zero TBR self-reverts at expiry, so it is not held to the
+        // 0%-suspend fail-safe. Pad past the window when the pump does not signal
+        // temp-basal end, so a late host command still lands on a live TBR.
+        let requested_minutes = duration.as_secs() / 60;
+        let regime = if value <= long_scale {
+            long_minutes
+        } else {
+            short_minutes
+        };
+        let reported_minutes = requested_minutes.min(regime);
+        let pad = if tbr_end { ZERO_RATE_EXTENSION } else { 0 };
+        #[cfg(feature = "diag")]
+        self.emit(Event::Log {
+            level: 1,
+            line: alloc::format!(
+                "ypso tbr-b native {value}% for {reported_minutes}m (want {want}%, base {base}mU/h)"
+            ),
+        });
+        self.set_percent_tbr(
+            Percent::new(value as u16),
+            Duration::from_secs((reported_minutes + pad) * 60),
+            Duration::from_secs(reported_minutes * 60),
+            TempBasalRate::Absolute(requested),
+        )
+        .await?;
+        Ok(Some(done()))
     }
 
     fn plan_extended(&self, requested: BasalRate, minutes: u64) -> (InsulinAmount, u64) {

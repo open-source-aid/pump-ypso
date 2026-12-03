@@ -28,8 +28,8 @@ use core::task::{Context, Poll, Waker};
 
 use pump_shared::{
     Action, Command, CommandId, Completion, CompletionError, Config, Engine, EngineState, Event,
-    Failure, Notification, Outcome, Refusal, Report, Slot, SubmitError, TherapyMachine,
-    TherapyState, Timestamp, Transition, UtcTime,
+    Failure, Notification, Outcome, Refusal, Report, Slot, SubmitError, TempBasalStrategy,
+    TherapyMachine, TherapyState, Timestamp, Transition, UtcTime,
 };
 
 use io::Shared;
@@ -59,12 +59,18 @@ pub(crate) struct YpsoEngine {
     state: EngineState,
     variant: &'static str,
     utc_offset: i32,
+    temp_basal: TempBasalStrategy,
 }
 
 impl YpsoEngine {
     pub(crate) fn new(variant: &'static str, config: Config) -> Self {
         let io = Shared::default();
-        let task = load(io.clone(), variant, config.utc_offset_secs);
+        let task = load(
+            io.clone(),
+            variant,
+            config.utc_offset_secs,
+            config.temp_basal,
+        );
         let mut engine = Self {
             io,
             ctx: None,
@@ -76,6 +82,7 @@ impl YpsoEngine {
             state: EngineState::Loading,
             variant,
             utc_offset: config.utc_offset_secs,
+            temp_basal: config.temp_basal,
         };
         engine.run();
         engine
@@ -108,14 +115,7 @@ impl YpsoEngine {
         // The offline pair bootstraps its own session, so it runs whether or not a ctx exists (and
         // never through `ctx.run`, which has no plan for it). A pending stop takes precedence.
         if self.stop.is_none() {
-            if let Some((
-                id,
-                Command::Pair {
-                    address,
-                    host_key,
-                },
-            )) = self.queue.front()
-            {
+            if let Some((id, Command::Pair { address, host_key })) = self.queue.front() {
                 let (id, address, host_key) = (*id, *address, host_key.clone());
                 self.queue.pop_front();
                 self.event(Event::Started { id });
@@ -125,6 +125,7 @@ impl YpsoEngine {
                     host_key,
                     self.utc_offset,
                     self.variant,
+                    self.temp_basal,
                 ));
                 self.running = Some(Running::Pair(id, task));
                 return;
@@ -253,7 +254,12 @@ impl YpsoEngine {
     }
 }
 
-async fn load(io: Shared, variant: &'static str, utc_offset: i32) -> Option<Ctx> {
+async fn load(
+    io: Shared,
+    variant: &'static str,
+    utc_offset: i32,
+    temp_basal: TempBasalStrategy,
+) -> Option<Ctx> {
     let wrapped = io::load(&io, Slot::Session).await.ok()??;
     let secret = io::unwrap(&io, wrapped).await?;
     let mut session = Session::decode(secret.expose())?;
@@ -262,7 +268,9 @@ async fn load(io: Shared, variant: &'static str, utc_offset: i32) -> Option<Ctx>
         session.prefix,
         io::load(&io, Slot::NonceState).await.ok()?.as_deref(),
     );
-    Some(Ctx::new(io, session, nonces, utc_offset, variant))
+    Some(Ctx::new(
+        io, session, nonces, utc_offset, variant, temp_basal,
+    ))
 }
 
 async fn unpair(ctx: Rc<Ctx>) -> Outcome {

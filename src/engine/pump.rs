@@ -14,7 +14,7 @@ use core::time::Duration;
 use pump_shared::Event;
 use pump_shared::{
     Basal, BasalRate, Bolus, Bounds, Capabilities, Extended, Failure, InsulinAmount, Limits,
-    Percent, PumpMode, PumpStatus, PumpTime, TempBasalRate, TherapyState, Tier,
+    Percent, PumpMode, PumpStatus, PumpTime, TempBasalRate, TempBasalStrategy, TherapyState, Tier,
 };
 
 use super::crc::crc16_ok;
@@ -141,6 +141,16 @@ pub(crate) struct Device {
     /// The pump's short-TBR duration limit, the configurable knob that caps the
     /// basal-suspending 0% TBR (see `delivery::suspend_minutes`).
     pub(crate) short_minutes: u64,
+    /// The pump's long-regime TBR duration limit (setting 117), for a native
+    /// percentage TBR of 200% or less. Only consulted by the native temp-basal
+    /// strategy; the emulation always runs on the short-regime fail-safe.
+    pub(crate) long_minutes: u64,
+    /// The pump's long- and short-regime percentage ceilings (settings 116/118):
+    /// a native percentage TBR at or below `long_scale_max` may run the long
+    /// regime, up to `short_scale_max` runs the short one. The percentage is
+    /// capped at `short_scale_max`.
+    pub(crate) long_scale_max: u64,
+    pub(crate) short_scale_max: u64,
     /// Setting 120 reads 0: the pump does not signal the end of a temp basal, so
     /// the basal-suppressing 0% TBR is run past the bolus it shadows (see
     /// `delivery::ZERO_RATE_EXTENSION`).
@@ -178,7 +188,7 @@ impl Device {
         // declaration; before, `min` was the step alone (e.g. 0.05 U), which a
         // host would read as its bolus increment.
         let floor = amount(step.max(100));
-        let [_, long_minutes, _, short_minutes] = tbr;
+        let [long_scale_max, long_minutes, short_scale_max, short_minutes] = tbr;
         let tiers = vec![
             Tier {
                 from: rate(0),
@@ -236,6 +246,9 @@ impl Device {
                     .then(|| Bounds::uniform(QUARTER, MINUTE * 720, MINUTE)),
             },
             short_minutes,
+            long_minutes,
+            long_scale_max,
+            short_scale_max,
             tbr_end_indicated,
         }
     }
@@ -416,16 +429,36 @@ impl Ctx {
         let system = self.system().await?;
         let bolus = self.bolus_state().await?;
         let clock = self.clock().await?;
-        let basal = match (system.percent, before.basal) {
-            (100, _) => Basal::Scheduled,
-            (percent, Basal::Temporary { rate, duration })
-                if rate == TempBasalRate::Percent(Percent::new(percent as u16)) =>
-            {
+        // The pump reports a running TBR as a percentage. Under the native
+        // strategy the host is owed the delivered rate in absolute, resolved
+        // against the pump's own base here so it never reconverts against a
+        // basal profile it holds a stale copy of (the same reason history and the
+        // live transition report absolute). Under the emulation strategy, and
+        // when the base cannot be read, the percentage is reported as before.
+        let temporary_rate = if self.temp_basal == TempBasalStrategy::NativePercentPreferred
+            && system.percent != 100
+        {
+            match self.base_rate_now().await? {
+                Some(base) => {
+                    let delivered = base
+                        .milliunits_per_hour()
+                        .saturating_mul(system.percent.max(0).unsigned_abs())
+                        / 100;
+                    TempBasalRate::Absolute(BasalRate::from_milliunits_per_hour(delivered))
+                }
+                None => TempBasalRate::Percent(Percent::new(system.percent as u16)),
+            }
+        } else {
+            TempBasalRate::Percent(Percent::new(system.percent as u16))
+        };
+        let basal = match before.basal {
+            _ if system.percent == 100 => Basal::Scheduled,
+            Basal::Temporary { rate, duration } if rate == temporary_rate => {
                 Basal::Temporary { rate, duration }
             }
-            (percent, _) => match system.remaining {
+            _ => match system.remaining {
                 Some(remaining) => Basal::Temporary {
-                    rate: TempBasalRate::Percent(Percent::new(percent as u16)),
+                    rate: temporary_rate,
                     duration: MINUTE * remaining.max(0).unsigned_abs(),
                 },
                 None => Basal::Unknown,
@@ -577,6 +610,7 @@ mod tests {
             Nonces::resume([7; 16], None),
             0,
             "ypso",
+            pump_shared::TempBasalStrategy::EmulateAbsolute,
         );
         let versions = |control| Versions {
             pump: 1.2,

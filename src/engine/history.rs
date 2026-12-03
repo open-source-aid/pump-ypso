@@ -13,11 +13,12 @@ use core::time::Duration;
 use pump_shared::{
     Alarm, AlarmKind, BasalRate, BolusKind, Component, Failure, HistoryEntry, HistoryEvent,
     InsulinAmount, LimitChange, Percent, PumpTime, Sequence, TempBasalPhase, TempBasalRate,
+    TempBasalStrategy,
 };
 
 use super::crc::crc16_ok;
 use super::link::{safevar, Ctx, Halt, Step, WriteClass};
-use super::pump::pump_seconds;
+use super::pump::{milli, pump_seconds};
 use crate::Characteristic;
 
 const ENTRY_LEN: usize = 19;
@@ -386,16 +387,24 @@ impl Ctx {
                     ((Log::Event as u32) << LOG_SHIFT) | (floor.saturating_sub(1) & SEQUENCE_MASK);
                 Sequence::new(newest.get().min(floor))
             });
-        let mut entries = self.entries(Log::Event, raws);
+        // Resolve native percentage TBRs to absolute (see `entries`); read the
+        // pump's profile once for the whole page, and only when the strategy
+        // needs it.
+        let profile = if self.temp_basal == TempBasalStrategy::NativePercentPreferred {
+            self.active_profile().await?
+        } else {
+            None
+        };
+        let mut entries = self.entries(Log::Event, raws, profile.as_ref());
         for log in [Log::Alarm, Log::Complaint, Log::System] {
             let older = |raw: &Raw| cutoff.is_some_and(|s| raw.seconds < s);
             let (raws, ..) = self.walk(log, older, None).await?;
-            entries.extend(self.entries(log, raws));
+            entries.extend(self.entries(log, raws, None));
         }
         Ok((entries, newest))
     }
 
-    fn entries(&self, log: Log, raws: Vec<Raw>) -> Vec<HistoryEntry> {
+    fn entries(&self, log: Log, raws: Vec<Raw>, profile: Option<&[i32; 24]>) -> Vec<HistoryEntry> {
         let mut offset = i64::from(self.utc_offset);
         // Belt-and-suspenders: even with the drift threshold, never hand the host
         // a record dated in the future — it would sit in the dose store unable to
@@ -421,6 +430,25 @@ impl Ctx {
                 // sequence the firmware preserves through the in-place completion.
                 if let HistoryEvent::Bolus { emulated, .. } = &mut event {
                     *emulated = self.emulation_sequences.borrow().contains(&raw.sequence);
+                }
+                // Under the native strategy the pump logs a temp basal as a
+                // percentage; resolve it to the absolute rate it delivered,
+                // against the pump's own scheduled basal at the record's hour, so
+                // the host never reconverts a percentage against a stale profile
+                // copy. `profile` is `Some` only in that strategy and only when
+                // the active bank is readable; otherwise the percentage stands.
+                if let (Some(slots), HistoryEvent::TempBasal { rate, .. }) = (profile, &mut event) {
+                    // The pump logs a temp basal as a percentage, held verbatim in
+                    // the record's first value; resolve it to the delivered
+                    // absolute rate against the pump's scheduled basal at the
+                    // record's hour, reading the percentage from the record so no
+                    // unreachable "already absolute" branch is left behind.
+                    let hour = ((pump_seconds(raw.seconds) % 86_400) / 3_600) as usize;
+                    let base = u64::from(milli(slots[hour].max(0)));
+                    let delivered = base.saturating_mul(u64::from(raw.values[0])) / 100;
+                    *rate = TempBasalRate::Absolute(BasalRate::from_milliunits_per_hour(
+                        delivered as u32,
+                    ));
                 }
                 Some(HistoryEntry {
                     sequence: log.sequence(&raw),

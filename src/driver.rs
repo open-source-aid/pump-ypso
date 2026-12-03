@@ -319,6 +319,14 @@ static INFO: DriverInfo = DriverInfo {
             name: "opn",
             enabled: cfg!(feature = "opn"),
         },
+        // The driver can deliver an absolute temp basal as the pump's native
+        // percentage TBR (strategy B), not only as the 0%-plus-extended-bolus
+        // emulation (strategy A). A host reads this to offer the choice; the
+        // whole temp-basal path is gated on `delivery`.
+        Feature {
+            name: "native_temp_basal",
+            enabled: cfg!(feature = "delivery"),
+        },
     ],
     slots: &[
         (Slot::Session, Class::Secret),
