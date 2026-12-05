@@ -1041,6 +1041,22 @@ fn abs(milli: u32) -> TempBasalRate {
 
 #[cfg(feature = "delivery")]
 #[test]
+fn an_extended_bolus_status_with_an_insane_amount_is_rejected() {
+    // A 44-byte extended bolus-status frame with a valid CRC but an impossibly
+    // large amount is undecodable garbage: reject it, do not read a dose off it.
+    let mut run = Run::new(pump(), &Blob::default());
+    run.status();
+    let mut frame = vec![1u8];
+    frame.extend([0u8; 41]);
+    frame[22..26].copy_from_slice(&1_000_000_000i32.to_le_bytes());
+    let crc = crc16(&frame);
+    frame.extend(crc.to_le_bytes());
+    run.harness.device.answer = Some((uuids::GET_BOLUS_STATUS, frame));
+    assert_eq!(run.run(Command::Status), Outcome::Failed(Failure::Protocol));
+}
+
+#[cfg(feature = "delivery")]
+#[test]
 fn a_native_temp_basal_runs_as_a_percentage_and_reports_absolute() {
     // Base 0.80 U/h (slot 80), request 1.20 U/h -> 150%, within the gate: enacted
     // as a native 150% TBR and reported back, both live and in status, in absolute.

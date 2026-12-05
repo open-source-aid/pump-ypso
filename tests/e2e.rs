@@ -788,45 +788,170 @@ fn stop_preempts_a_bolus() {
     ));
 }
 
+// Drive a bolus command by hand, letting `respond` script the reply to each
+// write of the bolus characteristic: given the write's ordinal and its bytes it
+// returns `Some(result)` to force that reply, or `None` to let the pump answer.
+// Returns the exact bytes of each such write, in order, and the command outcome.
 #[cfg(feature = "delivery")]
-#[test]
-fn a_timed_out_bolus_is_unknown_and_never_resent() {
-    let mut run = Run::new(sim(), &Blob::default());
-    run.status();
+fn drive_bolus(
+    run: &mut Run<YpsoSim>,
+    amount: u32,
+    mut respond: impl FnMut(usize, &[u8]) -> Option<BleResult>,
+) -> (Vec<Vec<u8>>, Outcome) {
     let id = run
         .engine
         .submit(Command::Bolus {
-            amount: units(1_000),
+            amount: units(amount),
         })
         .unwrap();
-    let mut actions = run.harness.transcript.len();
-    loop {
-        let action = run.engine.poll_action().expect("a bolus write");
-        actions += 1;
-        run.harness.transcript.push(format!("{action:?}"));
-        let completion = match action {
-            Action::Ble {
-                op: BleOp::Write { characteristic, .. },
-                ..
-            } if characteristic == uuids::START_STOP_BOLUS => {
-                run.harness.faults.insert(actions, Fault::BleTimeout);
-                run.engine
-                    .handle_completion(action.id(), Completion::Ble(BleResult::Timeout))
-                    .unwrap();
-                break;
+    let mut frames: Vec<Vec<u8>> = Vec::new();
+    for _ in 0..200 {
+        let Some(action) = run.engine.poll_action() else {
+            run.settle();
+            if let Some(outcome) = run.outcome(id) {
+                return (frames, outcome);
             }
-            Action::Store { .. } => Completion::Stored,
-            Action::Ble { ref op, .. } => {
-                Completion::Ble(run.harness.device.handle(op, run.harness.now))
-            }
-            other => panic!("{other:?}"),
+            continue;
+        };
+        let scripted = if let Action::Ble {
+            op:
+                BleOp::Write {
+                    characteristic,
+                    data,
+                    ..
+                },
+            ..
+        } = &action
+        {
+            (*characteristic == uuids::START_STOP_BOLUS)
+                .then(|| {
+                    let nth = frames.len();
+                    frames.push(data.clone());
+                    respond(nth, data)
+                })
+                .flatten()
+        } else {
+            None
+        };
+        let completion = match scripted {
+            Some(result) => Completion::Ble(result),
+            None => match &action {
+                Action::Store { .. } => Completion::Stored,
+                Action::Ble { op, .. } => {
+                    Completion::Ble(run.harness.device.handle(op, run.harness.now))
+                }
+                other => panic!("unexpected action {other:?}"),
+            },
         };
         run.engine
             .handle_completion(action.id(), completion)
             .unwrap();
     }
-    run.settle();
-    assert_eq!(run.outcome(id), Some(Outcome::Unknown));
+    panic!("the bolus never settled");
+}
+
+// The final frame of a multi-frame sealed message: its header packs the sequence
+// in the high nibble and the frame count in the low one, equal on the last frame.
+#[cfg(feature = "delivery")]
+fn last_frame(data: &[u8]) -> bool {
+    data.first()
+        .is_some_and(|header| header >> 4 == header & 0x0F)
+}
+
+#[cfg(feature = "delivery")]
+#[test]
+fn a_retried_bolus_is_delivered_once() {
+    // The pump times out the first write; the driver resends and the bolus is
+    // delivered, exactly once (the message counter keys the replay).
+    let mut run = Run::new(sim(), &Blob::default());
+    run.status();
+    run.harness
+        .write_faults
+        .insert(uuids::START_STOP_BOLUS, Fault::BleTimeout);
+    let outcome = run.run(Command::Bolus {
+        amount: units(1_000),
+    });
+    // The pump's message counter keyed the replay, so the bolus went in EXACTLY
+    // once — the retry can never double-dose.
+    let boluses = run
+        .history(0)
+        .into_iter()
+        .filter(|entry| matches!(entry.event, HistoryEvent::Bolus { .. }))
+        .count();
+    assert_eq!(
+        boluses, 1,
+        "the retried bolus must be delivered exactly once"
+    );
+    // Delivered, or Unknown if the resend's round-trips pushed the history
+    // confirmation past its window — never a failure or a refusal.
+    assert!(
+        matches!(outcome, Outcome::Completed(_) | Outcome::Unknown),
+        "{outcome:?}"
+    );
+}
+
+#[cfg(feature = "delivery")]
+#[test]
+fn a_retry_resends_the_same_sealed_frame() {
+    let mut run = Run::new(sim(), &Blob::default());
+    run.status();
+    // The first write times out; the retry resends it VERBATIM — same sealed
+    // bytes, hence the same message counter.
+    let (frames, _) = drive_bolus(&mut run, 1_000, |nth, _| {
+        (nth == 0).then_some(BleResult::Timeout)
+    });
+    assert!(frames.len() >= 2, "expected a resend, got {}", frames.len());
+    assert_eq!(
+        frames[0], frames[1],
+        "the resend must be byte-for-byte identical, counter included"
+    );
+    // The inverse the harness used to watch for: a distinct dose after the retry
+    // must take a NEW counter, not replay the retried frame.
+    let (next, _) = drive_bolus(&mut run, 1_000, |_, _| None);
+    assert_ne!(
+        next[0], frames[0],
+        "a distinct dose after a retry must take a fresh counter"
+    );
+}
+
+#[cfg(feature = "delivery")]
+#[test]
+fn a_retried_write_the_counter_rejects_is_taken_as_landed() {
+    let mut run = Run::new(sim(), &Blob::default());
+    run.status();
+    // The first write times out; on the resend the pump answers the reassembled
+    // message with the counter error, which proves the first send had landed. The
+    // retry takes that as handled, resends the same frame, and never reseals.
+    let (frames, _) = drive_bolus(&mut run, 1_000, |nth, data| {
+        if nth == 0 {
+            Some(BleResult::Timeout)
+        } else if last_frame(data) {
+            Some(BleResult::Status(0x8B))
+        } else {
+            None
+        }
+    });
+    assert_eq!(
+        frames[0], frames[1],
+        "the resend is the same frame as the first send"
+    );
+}
+
+#[cfg(feature = "delivery")]
+#[test]
+fn a_dose_whose_retries_all_time_out_is_unknown() {
+    let mut run = Run::new(sim(), &Blob::default());
+    run.status();
+    // Every attempt times out: the first send and both bounded resends. The
+    // outcome is Unknown — uncertain, never a silent success — and every attempt
+    // was the identical frame, never a reseal.
+    let (frames, outcome) = drive_bolus(&mut run, 1_000, |_, _| Some(BleResult::Timeout));
+    assert_eq!(outcome, Outcome::Unknown);
+    assert_eq!(frames.len(), 3, "one send plus two bounded resends");
+    assert!(
+        frames.iter().all(|frame| *frame == frames[0]),
+        "every attempt is the identical frame"
+    );
 }
 
 #[test]

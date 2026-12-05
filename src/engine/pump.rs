@@ -30,6 +30,11 @@ const WINDOW: u64 = 180;
 const MINUTE: Duration = Duration::from_secs(60);
 const QUARTER: Duration = Duration::from_secs(15 * 60);
 
+/// The largest plausible bolus amount, in hundredths of a unit: far above any
+/// dose the pump could hold (its reservoir is ~160 U) yet far below where
+/// `milli` would overflow, so a garbage frame is rejected, not read as a dose.
+const MAX_BOLUS_HUNDREDTHS: i32 = 100_000;
+
 pub(crate) fn milli(hundredths: i32) -> u32 {
     hundredths.max(0).unsigned_abs() * 10
 }
@@ -88,17 +93,31 @@ pub(crate) struct BolusState {
 
 impl BolusState {
     fn decode(bytes: &[u8], extended: bool) -> Step<Self> {
-        let pick = |at| InsulinAmount::from_milliunits(milli(le_i32(bytes, at)));
+        let amount = |at| InsulinAmount::from_milliunits(milli(le_i32(bytes, at)));
+        // An amount field that is negative or larger than any dose the pump could
+        // hold is not a real quantity — the frame is undecodable (a stale or
+        // undecrypted read). It has no safe fallback value, so reject the frame up
+        // front: reading an insulin amount off garbage (saturated or truncated)
+        // would flow into the host's IOB as if it had been measured.
+        let undecodable = |offsets: &[usize]| {
+            offsets
+                .iter()
+                .any(|&at| !(0..=MAX_BOLUS_HUNDREDTHS).contains(&le_i32(bytes, at)))
+        };
         // A status byte of 0 is "no immediate bolus": the frame clears the instant
         // delivery ends, so its amount fields carry nothing to read. Guarding on it
         // reports an ended bolus as absent rather than as a real zero-unit dose,
         // and stops a future firmware that clears by status alone from being read
         // off stale amounts.
         if !extended {
-            let (delivered, total) = if bytes[0] == 0 {
-                (InsulinAmount::ZERO, InsulinAmount::ZERO)
+            let delivering = bytes[0] != 0;
+            if delivering && undecodable(&[1, 5]) {
+                return Err(Halt::Failed(Failure::Protocol));
+            }
+            let (delivered, total) = if delivering {
+                (amount(1), amount(5))
             } else {
-                (pick(1), pick(5))
+                (InsulinAmount::ZERO, InsulinAmount::ZERO)
             };
             return Ok(Self {
                 running: running(bytes[0], delivered, total),
@@ -110,22 +129,28 @@ impl BolusState {
         if bytes.len() != 44 || !crc16_ok(bytes) {
             return Err(Halt::Failed(Failure::Protocol));
         }
-        let (delivered, total) = if bytes[0] == 0 {
-            (InsulinAmount::ZERO, InsulinAmount::ZERO)
-        } else {
-            let (delivered, total) = (pick(5), pick(9));
-            if pick(30) > InsulinAmount::ZERO && total == InsulinAmount::ZERO {
-                (pick(26), pick(30))
+        // Offset 22 (the extended total) is always read; the immediate-dose
+        // offsets only when a bolus is running.
+        let delivering = bytes[0] != 0;
+        if undecodable(&[22]) || (delivering && undecodable(&[5, 9, 26, 30])) {
+            return Err(Halt::Failed(Failure::Protocol));
+        }
+        let (delivered, total) = if delivering {
+            let (delivered, total) = (amount(5), amount(9));
+            if amount(30) > InsulinAmount::ZERO && total == InsulinAmount::ZERO {
+                (amount(26), amount(30))
             } else {
                 (delivered, total)
             }
+        } else {
+            (InsulinAmount::ZERO, InsulinAmount::ZERO)
         };
         Ok(Self {
             running: running(bytes[0], delivered, total),
             delivered,
             total,
             extended_sequence: le_i32(bytes, 14),
-            extended_total: pick(22),
+            extended_total: amount(22),
             extended_minutes: le_i32(bytes, 38),
         })
     }

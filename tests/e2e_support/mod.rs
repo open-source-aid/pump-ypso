@@ -85,6 +85,11 @@ pub fn harness<D: SimDevice>(device: D, blob: &Blob) -> Harness<D> {
     harness.announced = Some(DRIVER.info());
     harness.resendable.insert(uuids::AUTHORIZATION_PASSWORD);
     harness.resendable.insert(uuids::SETTING_ID);
+    // Dose writes are idempotent across a retry (the pump's message counter keys
+    // the replay), so the harness permits an identical resend after a timeout but
+    // forbids a reseal. See `Ctx::resend_sealed`.
+    harness.idempotent.insert(uuids::START_STOP_BOLUS);
+    harness.idempotent.insert(uuids::START_STOP_TBR);
     harness.store.insert(Slot::Session, blob.encode());
     harness
 }

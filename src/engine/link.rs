@@ -54,6 +54,10 @@ pub(crate) type Step<T> = Result<T, Halt>;
 
 const MAX_COUNTER_SENDS: usize = 17;
 
+/// Total sealed-write attempts on a timeout: the first send plus this many
+/// idempotent replays of the exact same frame (see `Ctx::resend_sealed`).
+const REPLAY_ATTEMPTS: usize = 2;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum WriteClass {
     Selection,
@@ -366,10 +370,78 @@ impl Ctx {
                         break;
                     }
                 }
+                // A timeout does not say whether the pump processed the write, so
+                // for a dose-delivery write (a bolus or a temp basal) re-send the
+                // exact same sealed frame and let the pump's own replay protection
+                // arbitrate, instead of surfacing `Unknown`. Every other write —
+                // clock, settings, even the therapy-class setting-value write —
+                // keeps the plain timeout: the host re-issues it, and it is not a
+                // dose whose silent loss matters cycle to cycle.
+                Err(BleResult::Timeout)
+                    if matches!(
+                        characteristic,
+                        Characteristic::StartStopBolus | Characteristic::StartStopTbr
+                    ) =>
+                {
+                    return self.resend_sealed(characteristic, &sealed, counter).await;
+                }
                 Err(other) => return Err(failed(other)),
             }
         }
         Err(failure)
+    }
+
+    /// Re-send a sealed therapy frame whose first send timed out, WITHOUT
+    /// re-sealing — same counter, same nonce, same bytes.
+    ///
+    /// A BLE timeout means "no reply", not "did not land". Re-sending the exact
+    /// frame makes the pump's own message-counter replay protection the arbiter,
+    /// deterministically and before any delivery record need be visible:
+    ///
+    /// - The firmware persists the message counter BEFORE the decrypted command
+    ///   reaches the dose service — store-then-dispatch: the incoming-write
+    ///   handler (flash_v5_02_03 @ 0x08045a6e) validates the counter, calls
+    ///   `CRY_StoreMessageCounter`, and never the dose layer; dispatch is a
+    ///   downstream step. So a counter the pump has stored belongs to a command
+    ///   it has run or will run, never one it drops.
+    /// - `CRY_ValidateMessageCounter` accepts only `counter > last stored`.
+    ///   Hence on the replay:
+    ///   * ACK — the first send had NOT landed; this one just did. Delivered once.
+    ///   * `ERR_COUNTER_ERROR` — the counter is already stored, so the FIRST send
+    ///     landed. Delivered once. Report success and do NOT take `write`'s resync
+    ///     path, which would re-send under a fresh counter and deliver a SECOND
+    ///     time.
+    ///   * timeout again — still unknown; retry up to the bound, then surface
+    ///     `Unknown`, exactly the behaviour before retries existed.
+    ///
+    /// Invariant: this session is the sole writer of its own counter stream
+    /// (per-session keys) and this path never resyncs, so a counter error here
+    /// can only mean OUR frame landed. Were a third party able to advance our
+    /// counter in the gap, the error would be a false "delivered" — fail-safe (a
+    /// later under-dose, never a double dose), and excluded by the per-session
+    /// counter namespace. Keyless writes have no counter and never reach here;
+    /// their timeout stays `Unknown`, as before.
+    async fn resend_sealed(
+        &self,
+        characteristic: Characteristic,
+        sealed: &[u8],
+        counter: u64,
+    ) -> Step<()> {
+        for _ in 0..REPLAY_ATTEMPTS {
+            match self.send_frames(characteristic, sealed).await {
+                Ok(()) => {
+                    self.counters.borrow_mut().accept_write(counter);
+                    return Ok(());
+                }
+                Err(BleResult::Status(code)) if code == ERR_COUNTER_ERROR => {
+                    self.counters.borrow_mut().accept_write(counter);
+                    return Ok(());
+                }
+                Err(BleResult::Timeout) => continue,
+                Err(other) => return Err(failed(other)),
+            }
+        }
+        Err(Halt::Unknown)
     }
 
     fn seed(&self, class: WriteClass) -> (usize, Halt) {
